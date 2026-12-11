@@ -84,6 +84,38 @@ standard, it decodes ISO-8859-1 as Windows-1252 and GB2312 as GBK, which is how
 most catalogs with those labels are actually encoded. Other encodings, such as
 IBM437 or UTF-32, fail with an error.
 
+# Limits for untrusted input
+
+encoding/xml holds a whole XML token in memory, and the reader decodes each
+PRODUCT or ARTICLE as a whole, so a single huge text node, or a product made of
+millions of small elements, would take memory in proportion to its size. The
+reader bounds both: [WithMaxTokenBytes] limits the input bytes of one token (a
+text node, comment, CDATA section, processing instruction, directive, or a
+start tag with its attributes), and [WithMaxElementBytes] limits the input
+bytes of one element the reader decodes or skips as a whole (a product, the
+header, a catalog or classification group, a product-to-group mapping).
+A token inside such an element must fit both limits. Both default to 8 MiB
+([DefaultMaxTokenBytes], [DefaultMaxElementBytes]). Decoding an element of
+many tiny children takes up to about 40 times its input size in heap, so the
+default element limit costs at most some 350 MiB; a content-rich product is
+about 8 KiB. Elements may also nest at most 10,000 levels deep, the depth
+encoding/xml allows when unmarshaling; this bound is fixed.
+
+The limits count raw input bytes before charset decoding. A token or element
+at its limit always passes; the reader tolerates up to 64 KiB more for the
+bytes encoding/xml reads ahead. Past a limit, [Reader.Do],
+[Reader.DetectVersion] and [Reader.DetectTransaction] return an error matching
+[ErrLimitExceeded]:
+
+	r := bmecat.NewReader(file, bmecat.WithMaxElementBytes(1<<20))
+	if err := r.Do(ctx, handler); errors.Is(err, bmecat.ErrLimitExceeded) {
+		// The document has a token or element larger than its limit,
+		// or nests too deep.
+	}
+
+A limit of 0 or less removes it, for input you trust. The bmecat12 and
+bmecat2005 readers take the same options and return the same error value.
+
 # Version-neutral writing
 
 [Writer] is the streaming, write-path counterpart of [Reader]: a caller

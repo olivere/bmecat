@@ -70,6 +70,28 @@ if err := r.Do(context.Background(), catalogPrinter{}); err != nil {
 }
 ```
 
+## Limits for untrusted input
+
+`encoding/xml` holds a whole XML token in memory, and the reader decodes each
+`PRODUCT` or `ARTICLE` as a whole. Without a bound, a single 1 GiB text node,
+which compresses to about 1 MB, takes several GiB of heap. So the reader
+limits the input bytes of one token (`WithMaxTokenBytes`) and of one decoded
+element such as a product (`WithMaxElementBytes`). Both default to 8 MiB; a
+content-rich product is about 8 KiB. Elements may nest at most 10,000 levels
+deep. Past a limit, `Do`, `DetectVersion` and `DetectTransaction` stop with an
+error matching `ErrLimitExceeded`:
+
+```go
+r := bmecat.NewReader(strings.NewReader(doc), bmecat.WithMaxElementBytes(1<<20))
+err := r.Do(context.Background(), catalogPrinter{})
+if errors.Is(err, bmecat.ErrLimitExceeded) {
+	fmt.Println("the catalog has a product larger than 1 MiB")
+}
+```
+
+Passing 0 removes a limit, for input you trust. The `bmecat12` and
+`bmecat2005` readers take the same options and return the same error value.
+
 ## Writing a catalog
 
 `Writer.WriteFunc` takes a header and a function that streams products by

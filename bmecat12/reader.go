@@ -53,9 +53,11 @@ type CharsetReaderFunc func(charset string, input io.Reader) (io.Reader, error)
 
 // Reader reads a BMEcat 1.2 file.
 type Reader struct {
-	r             io.ReadSeeker
-	charsetReader CharsetReaderFunc
-	progress      ReaderProgress
+	r               io.ReadSeeker
+	charsetReader   CharsetReaderFunc
+	progress        ReaderProgress
+	maxTokenBytes   int64
+	maxElementBytes int64
 
 	// artToCatalogGroup maps SUPPLIER_AID to the catalog group IDs collected
 	// from ARTICLE_TO_CATALOGGROUP_MAP in pass 1. It is only ever touched from
@@ -70,6 +72,8 @@ func NewReader(r io.ReadSeeker, options ...ReaderOption) *Reader {
 	reader := &Reader{
 		r:                 r,
 		charsetReader:     internal.AutoCharsetReader,
+		maxTokenBytes:     DefaultMaxTokenBytes,
+		maxElementBytes:   DefaultMaxElementBytes,
 		artToCatalogGroup: make(map[string][]string),
 	}
 	for _, o := range options {
@@ -101,9 +105,55 @@ func WithReaderProgress(f ReaderProgress) ReaderOption {
 	}
 }
 
+// ErrLimitExceeded reports that one XML token or one element of the input is
+// larger than the limit set by WithMaxTokenBytes or WithMaxElementBytes, or
+// that elements nest more than 10,000 levels deep. Do returns an error
+// matching it with errors.Is. It is the same value as
+// bmecat.ErrLimitExceeded and bmecat2005.ErrLimitExceeded.
+var ErrLimitExceeded = internal.ErrLimitExceeded
+
+const (
+	// DefaultMaxTokenBytes is the limit on one XML token unless
+	// WithMaxTokenBytes sets another: 8 MiB.
+	DefaultMaxTokenBytes = internal.DefaultMaxTokenBytes
+
+	// DefaultMaxElementBytes is the limit on one decoded element unless
+	// WithMaxElementBytes sets another: 8 MiB.
+	DefaultMaxElementBytes = internal.DefaultMaxElementBytes
+)
+
+// WithMaxTokenBytes limits the input bytes of one XML token: a text node,
+// comment, CDATA section, processing instruction, directive, or a start tag
+// with its attributes. encoding/xml holds a whole token in memory, so the
+// limit bounds the memory one token can take. It applies to every token of
+// the document; a token inside an element WithMaxElementBytes covers must
+// also fit that limit. The default is DefaultMaxTokenBytes; n <= 0 removes
+// the limit.
+func WithMaxTokenBytes(n int64) ReaderOption {
+	return func(r *Reader) {
+		r.maxTokenBytes = n
+	}
+}
+
+// WithMaxElementBytes limits the input bytes of one element the Reader
+// decodes as a whole: ARTICLE, HEADER, CATALOG_STRUCTURE,
+// CLASSIFICATION_GROUP and ARTICLE_TO_CATALOGGROUP_MAP. The decoded element is
+// held in memory until its handler returns, so the limit bounds the memory one
+// element can take, including any token inside it. The default is
+// DefaultMaxElementBytes; n <= 0 removes the limit.
+func WithMaxElementBytes(n int64) ReaderOption {
+	return func(r *Reader) {
+		r.maxElementBytes = n
+	}
+}
+
 // Do reads the BMEcat file.
 //
 // You must pass a context, which can be canceled to stop reading.
+//
+// Do returns an error matching ErrLimitExceeded when a token or an element
+// is larger than its limit (see WithMaxTokenBytes and WithMaxElementBytes) or
+// elements nest more than 10,000 levels deep.
 //
 // The handler may implement any combination of HeaderHandler,
 // CatalogGroupHandler, ClassificationGroupHandler, ArticleHandler and
@@ -148,8 +198,7 @@ func (r *Reader) Do(ctx context.Context, handler any) error {
 		// Specify a rate limiter to only report progress once a second
 		rl = rate.NewLimiter(rate.Every(1*time.Second), 1)
 	}
-	dec := xml.NewDecoder(r.r)
-	dec.CharsetReader = r.charsetReader
+	dec := internal.NewDecoder(r.r, r.charsetReader, r.maxTokenBytes, r.maxElementBytes)
 	var stop bool
 	for !stop {
 		t, err := dec.Token()
@@ -197,8 +246,7 @@ func (r *Reader) Do(ctx context.Context, handler any) error {
 		r.progress(2, 0)
 	}
 	var lastAID string
-	dec = xml.NewDecoder(r.r)
-	dec.CharsetReader = r.charsetReader
+	dec = internal.NewDecoder(r.r, r.charsetReader, r.maxTokenBytes, r.maxElementBytes)
 	stop = false
 	for !stop {
 		t, err := dec.Token()
