@@ -3,6 +3,7 @@ package bmecat12_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -30,7 +31,7 @@ func TestReadLimits(t *testing.T) {
 		{name: "token within the default", doc: description},
 		{name: "element within the default", doc: keywords},
 		{name: "token over the token limit", doc: description, opts: []bmecat12.ReaderOption{bmecat12.WithMaxTokenBytes(limit)}, wantErr: "an XML token is larger than 65536 bytes"},
-		{name: "token over the element limit", doc: description, opts: []bmecat12.ReaderOption{bmecat12.WithMaxTokenBytes(0), bmecat12.WithMaxElementBytes(limit)}, wantErr: "element ARTICLE is larger than 65536 bytes"},
+		{name: "token over the element limit", doc: description, opts: []bmecat12.ReaderOption{bmecat12.WithMaxTokenBytes(-1), bmecat12.WithMaxElementBytes(limit)}, wantErr: "element ARTICLE is larger than 65536 bytes"},
 		{name: "element over the element limit", doc: keywords, opts: []bmecat12.ReaderOption{bmecat12.WithMaxElementBytes(limit)}, wantErr: "element ARTICLE is larger than 65536 bytes"},
 	}
 	for _, tt := range tests {
@@ -56,5 +57,27 @@ func TestReadLimits(t *testing.T) {
 				t.Errorf("want no article handled, have %d", len(h.articles))
 			}
 		})
+	}
+}
+
+func TestReadCatalogGroupMapLimit(t *testing.T) {
+	var maps strings.Builder
+	for i := range 1000 {
+		fmt.Fprintf(&maps, `<ARTICLE_TO_CATALOGGROUP_MAP><ART_ID>1</ART_ID><CATALOG_GROUP_ID>G%d</CATALOG_GROUP_ID></ARTICLE_TO_CATALOGGROUP_MAP>`, i)
+	}
+	doc := strings.Replace(limitDoc(""), "</T_NEW_CATALOG>", maps.String()+"</T_NEW_CATALOG>", 1)
+
+	h := &testHandler{}
+	err := bmecat12.NewReader(strings.NewReader(doc), bmecat12.WithMaxCatalogGroupMapBytes(64<<10)).Do(context.Background(), h)
+	if !errors.Is(err, bmecat12.ErrLimitExceeded) {
+		t.Fatalf("want ErrLimitExceeded, have %v", err)
+	}
+
+	h = &testHandler{}
+	if err := bmecat12.NewReader(strings.NewReader(doc)).Do(context.Background(), h); err != nil {
+		t.Fatalf("want no error with the default budget, have %v", err)
+	}
+	if want, have := 1000, len(h.articles[0].CatalogGroupIDs); want != have {
+		t.Errorf("want %d catalog groups, have %d", want, have)
 	}
 }

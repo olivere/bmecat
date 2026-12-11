@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"runtime"
 	"strings"
@@ -119,19 +120,18 @@ func totalAlloc() uint64 {
 // section, attribute value or processing instruction.
 var text = strings.Repeat("a", 4096)
 
-// TestReadLimitsHugeInput feeds 1 GiB tokens of each kind, and 1 GiB of
-// nested start tags, with the default limits. Each read must fail with
-// ErrLimitExceeded after reading about the limit, so the heap the reader
-// allocates in total stays far below the input size.
+// TestReadLimitsHugeInput feeds 1 GiB tokens of each kind and documents that
+// keep large or many elements open, with the default limits. Each read must
+// fail with ErrLimitExceeded after reading about the limit, so the heap the
+// reader allocates in total stays far below the input size.
 func TestReadLimitsHugeInput(t *testing.T) {
-	const (
-		size     = 1 << 30
-		maxAlloc = 128 << 20
-	)
+	const size = 1 << 30
 	tests := []struct {
 		name   string
 		tmpl   string
 		fill   string // text when empty
+		size   int64  // 1 GiB when zero
+		alloc  int64  // allowed total allocation; 128 MiB when zero
 		detect string // "version" or "transaction" when detection must fail too
 		want   string
 	}{
@@ -163,7 +163,7 @@ func TestReadLimitsHugeInput(t *testing.T) {
 			name:   "CDATA section in the header",
 			tmpl:   doc2005(utf8Decl, "", "<![CDATA[@@]]>", ""),
 			detect: "transaction",
-			want:   "element HEADER",
+			want:   "an XML token",
 		},
 		{
 			name: "text node in a 2005 product",
@@ -196,10 +196,27 @@ func TestReadLimitsHugeInput(t *testing.T) {
 			fill: "<a>",
 			want: "elements nest deeper than 10000 levels",
 		},
+		{
+			name: "start tags with long names nested in a 2005 product",
+			tmpl: doc2005(utf8Decl, "", "", "@@"),
+			fill: "<" + strings.Repeat("n", 4<<20) + ">",
+			size: 128 * (4<<20 + 2),
+			want: "the open elements take more than 8388608 bytes",
+		},
+		{
+			name: "namespace declarations of nested elements in a 2005 product",
+			tmpl: doc2005(utf8Decl, "", "", "@@"),
+			fill: "<e" + strings.Repeat(` xmlns:a=""`, (4<<20)/11) + ">",
+			// encoding/xml allocates about 32 bytes for every input byte of
+			// a start tag made of namespace declarations before Token
+			// returns it.
+			alloc: 256 << 20,
+			want:  "the open elements take more than 8388608 bytes",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			doc := newGeneratedDoc(t, tt.tmpl, cmp.Or(tt.fill, text), size)
+			doc := newGeneratedDoc(t, tt.tmpl, cmp.Or(tt.fill, text), cmp.Or(tt.size, size))
 
 			before := totalAlloc()
 			err := bmecat.NewReader(doc).Do(context.Background(), &collector{})
@@ -212,7 +229,7 @@ func TestReadLimitsHugeInput(t *testing.T) {
 				t.Errorf("want error about %q, have %v", tt.want, err)
 			}
 			t.Logf("allocated %d MiB in total for a %d MiB document", allocated>>20, doc.size()>>20)
-			if allocated > maxAlloc {
+			if maxAlloc := uint64(cmp.Or(tt.alloc, 128<<20)); allocated > maxAlloc {
 				t.Errorf("allocated %d MiB for a %d MiB document, want at most %d MiB", allocated>>20, doc.size()>>20, maxAlloc>>20)
 			}
 
@@ -310,7 +327,7 @@ func TestReadLimitsOptions(t *testing.T) {
 			tmpl:    description,
 			fill:    text,
 			size:    2 * limit,
-			opts:    []bmecat.ReaderOption{bmecat.WithMaxTokenBytes(0), bmecat.WithMaxElementBytes(limit)},
+			opts:    []bmecat.ReaderOption{bmecat.WithMaxTokenBytes(-1), bmecat.WithMaxElementBytes(limit)},
 			wantErr: "element PRODUCT is larger than 1048576 bytes",
 		},
 		{
@@ -330,11 +347,27 @@ func TestReadLimitsOptions(t *testing.T) {
 			wantErr: "element PRODUCT is larger than 1048576 bytes",
 		},
 		{
+			name:    "element over the default with the element limit set to 0",
+			tmpl:    keywords,
+			fill:    "<KEYWORD>k</KEYWORD>",
+			size:    bmecat.DefaultMaxElementBytes + 1<<20,
+			opts:    []bmecat.ReaderOption{bmecat.WithMaxElementBytes(0)},
+			wantErr: "element PRODUCT is larger than 8388608 bytes",
+		},
+		{
+			name:    "token over the default with the token limit set to 0",
+			tmpl:    description,
+			fill:    text,
+			size:    bmecat.DefaultMaxTokenBytes + 1<<20,
+			opts:    []bmecat.ReaderOption{bmecat.WithMaxTokenBytes(0), bmecat.WithMaxElementBytes(-1)},
+			wantErr: "an XML token is larger than 8388608 bytes",
+		},
+		{
 			name:     "token over the defaults with both limits removed",
 			tmpl:     description,
 			fill:     text,
 			size:     max(bmecat.DefaultMaxTokenBytes, bmecat.DefaultMaxElementBytes) + 1<<20,
-			opts:     []bmecat.ReaderOption{bmecat.WithMaxTokenBytes(0), bmecat.WithMaxElementBytes(0)},
+			opts:     []bmecat.ReaderOption{bmecat.WithMaxTokenBytes(-1), bmecat.WithMaxElementBytes(-1)},
 			wantDesc: int(max(bmecat.DefaultMaxTokenBytes, bmecat.DefaultMaxElementBytes) + 1<<20),
 		},
 	}
@@ -373,5 +406,59 @@ func TestReadLimitsOptions(t *testing.T) {
 func TestErrLimitExceededIsShared(t *testing.T) {
 	if bmecat.ErrLimitExceeded != bmecat12.ErrLimitExceeded || bmecat.ErrLimitExceeded != bmecat2005.ErrLimitExceeded {
 		t.Fatal("want bmecat, bmecat12 and bmecat2005 to export the same ErrLimitExceeded")
+	}
+}
+
+// groupMapDoc builds a 2005 catalog with one product and n mappings of it to
+// distinct catalog groups.
+func groupMapDoc(n int) string {
+	var b strings.Builder
+	b.WriteString(utf8Decl + `<BMECAT version="2005"><HEADER><CATALOG><LANGUAGE>deu</LANGUAGE><CATALOG_ID>C</CATALOG_ID><CATALOG_VERSION>1</CATALOG_VERSION></CATALOG></HEADER>`)
+	b.WriteString(`<T_NEW_CATALOG><PRODUCT><SUPPLIER_PID>1</SUPPLIER_PID><PRODUCT_DETAILS><DESCRIPTION_SHORT>Widget</DESCRIPTION_SHORT></PRODUCT_DETAILS></PRODUCT>`)
+	for i := range n {
+		fmt.Fprintf(&b, `<PRODUCT_TO_CATALOGGROUP_MAP><PROD_ID>1</PROD_ID><CATALOG_GROUP_ID>G%d</CATALOG_GROUP_ID></PRODUCT_TO_CATALOGGROUP_MAP>`, i)
+		// Every mapping a second time: repeats cost nothing and are dropped.
+		fmt.Fprintf(&b, `<PRODUCT_TO_CATALOGGROUP_MAP><PROD_ID>1</PROD_ID><CATALOG_GROUP_ID>G%d</CATALOG_GROUP_ID></PRODUCT_TO_CATALOGGROUP_MAP>`, i)
+	}
+	b.WriteString(`</T_NEW_CATALOG></BMECAT>`)
+	return b.String()
+}
+
+func TestReadLimitsCatalogGroupMap(t *testing.T) {
+	const mappings = 1000 // about 250 KB of map
+	tests := []struct {
+		name    string
+		opts    []bmecat.ReaderOption
+		wantErr bool
+	}{
+		{name: "default"},
+		{name: "budget too small", opts: []bmecat.ReaderOption{bmecat.WithMaxCatalogGroupMapBytes(64 << 10)}, wantErr: true},
+		{name: "0 restores the default", opts: []bmecat.ReaderOption{bmecat.WithMaxCatalogGroupMapBytes(64 << 10), bmecat.WithMaxCatalogGroupMapBytes(0)}},
+		{name: "budget removed", opts: []bmecat.ReaderOption{bmecat.WithMaxCatalogGroupMapBytes(-1)}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := &collector{}
+			err := bmecat.NewReader(strings.NewReader(groupMapDoc(mappings)), tt.opts...).Do(context.Background(), c)
+			if tt.wantErr {
+				if !errors.Is(err, bmecat.ErrLimitExceeded) {
+					t.Fatalf("want ErrLimitExceeded, have %v", err)
+				}
+				if !strings.Contains(err.Error(), "product-to-group mappings take more than 65536 bytes") {
+					t.Errorf("want error about the mappings, have %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("want no error, have %v", err)
+			}
+			if len(c.products) != 1 {
+				t.Fatalf("want 1 product, have %d", len(c.products))
+			}
+			ids := c.products[0].CatalogGroupIDs
+			if len(ids) != mappings || ids[0] != "G0" || ids[mappings-1] != fmt.Sprintf("G%d", mappings-1) {
+				t.Errorf("want groups G0 to G%d once each in document order, have %d starting %q", mappings-1, len(ids), ids[0])
+			}
+		})
 	}
 }

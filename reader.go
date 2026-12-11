@@ -1,6 +1,7 @@
 package bmecat
 
 import (
+	"cmp"
 	"context"
 	"encoding/xml"
 	"errors"
@@ -23,12 +24,12 @@ var (
 	// other than 1.2 or 2005. The wrapping error names the declared version.
 	ErrUnsupportedVersion = errors.New("bmecat: unsupported BMECAT version")
 
-	// ErrLimitExceeded reports that one XML token or one element of the input
-	// is larger than the limit set by WithMaxTokenBytes or
-	// WithMaxElementBytes, or that elements nest more than 10,000 levels
-	// deep. It is the same value as bmecat12.ErrLimitExceeded
-	// and bmecat2005.ErrLimitExceeded, so one errors.Is check covers all
-	// three readers.
+	// ErrLimitExceeded reports that the input exceeds one of the Reader's
+	// limits (see WithMaxTokenBytes, WithMaxElementBytes and
+	// WithMaxCatalogGroupMapBytes), or that elements nest more than 10,000
+	// levels deep. It is the same value as bmecat12.ErrLimitExceeded and
+	// bmecat2005.ErrLimitExceeded, so one errors.Is check covers all three
+	// readers.
 	ErrLimitExceeded = internal.ErrLimitExceeded
 )
 
@@ -40,6 +41,10 @@ const (
 	// DefaultMaxElementBytes is the limit on one decoded element unless
 	// WithMaxElementBytes sets another: 8 MiB.
 	DefaultMaxElementBytes = internal.DefaultMaxElementBytes
+
+	// DefaultMaxCatalogGroupMapBytes is the limit on the product-to-group
+	// mappings unless WithMaxCatalogGroupMapBytes sets another: 512 MiB.
+	DefaultMaxCatalogGroupMapBytes = internal.DefaultMaxGroupMapBytes
 )
 
 // CharsetReaderFunc typedef's the CharsetReader from the Decoder in encoding/xml.
@@ -54,29 +59,32 @@ type CharsetReaderFunc func(charset string, input io.Reader) (io.Reader, error)
 // ErrUnsupportedVersion when the input cannot be identified as a supported
 // BMEcat document, so callers can tell those cases from I/O errors with
 // errors.Is. Do, DetectVersion and DetectTransaction return an error matching
-// ErrLimitExceeded when one token or element of the input is larger than its
-// limit (see WithMaxTokenBytes and WithMaxElementBytes) or elements nest more
-// than 10,000 levels deep.
+// ErrLimitExceeded when the input exceeds one of the Reader's limits (see
+// WithMaxTokenBytes, WithMaxElementBytes and WithMaxCatalogGroupMapBytes) or
+// elements nest more than 10,000 levels deep.
 //
 // Reader is the recommended entry point. Callers that need raw, version-
 // specific fidelity can still use the bmecat12 and bmecat2005 packages
 // directly.
 type Reader struct {
-	r               io.ReadSeeker
-	charsetReader   CharsetReaderFunc
-	progress        ReaderProgress
-	maxTokenBytes   int64
-	maxElementBytes int64
+	r                io.ReadSeeker
+	charsetReader    CharsetReaderFunc
+	progress         ReaderProgress
+	maxTokenBytes    int64
+	maxElementBytes  int64
+	maxGroupMapBytes int64
 }
 
 // NewReader creates a new Reader over r. Options such as WithCharsetReader,
-// WithReaderProgress, WithMaxTokenBytes and WithMaxElementBytes may be passed.
+// WithReaderProgress and the limits (WithMaxTokenBytes, WithMaxElementBytes,
+// WithMaxCatalogGroupMapBytes) may be passed.
 func NewReader(r io.ReadSeeker, options ...ReaderOption) *Reader {
 	reader := &Reader{
-		r:               r,
-		charsetReader:   internal.AutoCharsetReader,
-		maxTokenBytes:   DefaultMaxTokenBytes,
-		maxElementBytes: DefaultMaxElementBytes,
+		r:                r,
+		charsetReader:    internal.AutoCharsetReader,
+		maxTokenBytes:    DefaultMaxTokenBytes,
+		maxElementBytes:  DefaultMaxElementBytes,
+		maxGroupMapBytes: DefaultMaxCatalogGroupMapBytes,
 	}
 	for _, o := range options {
 		o(reader)
@@ -110,13 +118,19 @@ func WithReaderProgress(f ReaderProgress) ReaderOption {
 // WithMaxTokenBytes limits the input bytes of one XML token: a text node,
 // comment, CDATA section, processing instruction, directive, or a start tag
 // with its attributes. encoding/xml holds a whole token in memory, so the
-// limit bounds the memory one token can take. It applies to every token of
-// the document, version and transaction detection included; a token inside
-// an element WithMaxElementBytes covers must also fit that limit. The
-// default is DefaultMaxTokenBytes; n <= 0 removes the limit.
+// limit bounds the memory one token can take. The names and namespace
+// declarations encoding/xml keeps for the elements open at one time count
+// against the same limit. Every token must fit it, version and transaction
+// detection included, except that while the Reader decodes an element as a
+// whole (see WithMaxElementBytes) only the element limit applies. The limit
+// counts bytes before charset decoding: a single-byte charset such as
+// windows-1252 can grow a token up to three times when decoded to UTF-8.
+//
+// n == 0 keeps the default, DefaultMaxTokenBytes. A negative n removes the
+// limit, for trusted input only.
 func WithMaxTokenBytes(n int64) ReaderOption {
 	return func(r *Reader) {
-		r.maxTokenBytes = n
+		r.maxTokenBytes = cmp.Or(n, DefaultMaxTokenBytes)
 	}
 }
 
@@ -124,11 +138,28 @@ func WithMaxTokenBytes(n int64) ReaderOption {
 // decodes or skips as a whole: a PRODUCT or ARTICLE, the HEADER, a catalog
 // group, a classification group or a product-to-group mapping. The decoded
 // element is held in memory until its handler returns, so the limit bounds
-// the memory one element can take, including any token inside it. The
-// default is DefaultMaxElementBytes; n <= 0 removes the limit.
+// the memory one element can take, including any token inside it.
+//
+// n == 0 keeps the default, DefaultMaxElementBytes. A negative n removes the
+// limit, for trusted input only.
 func WithMaxElementBytes(n int64) ReaderOption {
 	return func(r *Reader) {
-		r.maxElementBytes = n
+		r.maxElementBytes = cmp.Or(n, DefaultMaxElementBytes)
+	}
+}
+
+// WithMaxCatalogGroupMapBytes limits the heap the product-to-group mappings
+// (ARTICLE_TO_CATALOGGROUP_MAP, PRODUCT_TO_CATALOGGROUP_MAP) of a document
+// may take. The Reader collects them before the products to set
+// Product.CatalogGroupIDs, so they stay in memory for the whole read. A
+// mapping takes its two IDs plus about 250 bytes; a repeated mapping takes
+// nothing.
+//
+// n == 0 keeps the default, DefaultMaxCatalogGroupMapBytes. A negative n
+// removes the limit, for trusted input only.
+func WithMaxCatalogGroupMapBytes(n int64) ReaderOption {
+	return func(r *Reader) {
+		r.maxGroupMapBytes = cmp.Or(n, DefaultMaxCatalogGroupMapBytes)
 	}
 }
 
@@ -274,6 +305,7 @@ func (r *Reader) do12(ctx context.Context, handler any, transaction Transaction)
 		bmecat12.WithCharsetReader(bmecat12.CharsetReaderFunc(r.charsetReader)),
 		bmecat12.WithMaxTokenBytes(r.maxTokenBytes),
 		bmecat12.WithMaxElementBytes(r.maxElementBytes),
+		bmecat12.WithMaxCatalogGroupMapBytes(r.maxGroupMapBytes),
 	}
 	if r.progress != nil {
 		opts = append(opts, bmecat12.WithReaderProgress(bmecat12.ReaderProgress(r.progress)))
@@ -286,6 +318,7 @@ func (r *Reader) do2005(ctx context.Context, handler any, transaction Transactio
 		bmecat2005.WithCharsetReader(bmecat2005.CharsetReaderFunc(r.charsetReader)),
 		bmecat2005.WithMaxTokenBytes(r.maxTokenBytes),
 		bmecat2005.WithMaxElementBytes(r.maxElementBytes),
+		bmecat2005.WithMaxCatalogGroupMapBytes(r.maxGroupMapBytes),
 	}
 	if r.progress != nil {
 		opts = append(opts, bmecat2005.WithReaderProgress(bmecat2005.ReaderProgress(r.progress)))

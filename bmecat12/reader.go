@@ -1,6 +1,7 @@
 package bmecat12
 
 import (
+	"cmp"
 	"context"
 	"encoding/xml"
 	"fmt"
@@ -53,16 +54,12 @@ type CharsetReaderFunc func(charset string, input io.Reader) (io.Reader, error)
 
 // Reader reads a BMEcat 1.2 file.
 type Reader struct {
-	r               io.ReadSeeker
-	charsetReader   CharsetReaderFunc
-	progress        ReaderProgress
-	maxTokenBytes   int64
-	maxElementBytes int64
-
-	// artToCatalogGroup maps SUPPLIER_AID to the catalog group IDs collected
-	// from ARTICLE_TO_CATALOGGROUP_MAP in pass 1. It is only ever touched from
-	// Do's single goroutine, so it needs no synchronization.
-	artToCatalogGroup map[string][]string
+	r                io.ReadSeeker
+	charsetReader    CharsetReaderFunc
+	progress         ReaderProgress
+	maxTokenBytes    int64
+	maxElementBytes  int64
+	maxGroupMapBytes int64
 }
 
 // NewReader creates a new Reader. It expects an underlying io.ReadSeeker
@@ -70,11 +67,11 @@ type Reader struct {
 // options like WithReaderProgress.
 func NewReader(r io.ReadSeeker, options ...ReaderOption) *Reader {
 	reader := &Reader{
-		r:                 r,
-		charsetReader:     internal.AutoCharsetReader,
-		maxTokenBytes:     DefaultMaxTokenBytes,
-		maxElementBytes:   DefaultMaxElementBytes,
-		artToCatalogGroup: make(map[string][]string),
+		r:                r,
+		charsetReader:    internal.AutoCharsetReader,
+		maxTokenBytes:    DefaultMaxTokenBytes,
+		maxElementBytes:  DefaultMaxElementBytes,
+		maxGroupMapBytes: DefaultMaxCatalogGroupMapBytes,
 	}
 	for _, o := range options {
 		o(reader)
@@ -105,11 +102,11 @@ func WithReaderProgress(f ReaderProgress) ReaderOption {
 	}
 }
 
-// ErrLimitExceeded reports that one XML token or one element of the input is
-// larger than the limit set by WithMaxTokenBytes or WithMaxElementBytes, or
-// that elements nest more than 10,000 levels deep. Do returns an error
-// matching it with errors.Is. It is the same value as
-// bmecat.ErrLimitExceeded and bmecat2005.ErrLimitExceeded.
+// ErrLimitExceeded reports that the input exceeds one of the Reader's
+// limits (see WithMaxTokenBytes, WithMaxElementBytes and
+// WithMaxCatalogGroupMapBytes), or that elements nest more than 10,000
+// levels deep. Do returns an error matching it with errors.Is. It is the
+// same value as bmecat.ErrLimitExceeded and bmecat2005.ErrLimitExceeded.
 var ErrLimitExceeded = internal.ErrLimitExceeded
 
 const (
@@ -120,18 +117,28 @@ const (
 	// DefaultMaxElementBytes is the limit on one decoded element unless
 	// WithMaxElementBytes sets another: 8 MiB.
 	DefaultMaxElementBytes = internal.DefaultMaxElementBytes
+
+	// DefaultMaxCatalogGroupMapBytes is the limit on the product-to-group
+	// mappings unless WithMaxCatalogGroupMapBytes sets another: 512 MiB.
+	DefaultMaxCatalogGroupMapBytes = internal.DefaultMaxGroupMapBytes
 )
 
 // WithMaxTokenBytes limits the input bytes of one XML token: a text node,
 // comment, CDATA section, processing instruction, directive, or a start tag
 // with its attributes. encoding/xml holds a whole token in memory, so the
-// limit bounds the memory one token can take. It applies to every token of
-// the document; a token inside an element WithMaxElementBytes covers must
-// also fit that limit. The default is DefaultMaxTokenBytes; n <= 0 removes
-// the limit.
+// limit bounds the memory one token can take. The names and namespace
+// declarations encoding/xml keeps for the elements open at one time count
+// against the same limit. Every token must fit it, except that while the
+// Reader decodes an element as a whole (see WithMaxElementBytes) only the
+// element limit applies. The limit counts bytes before charset decoding: a
+// single-byte charset such as windows-1252 can grow a token up to three
+// times when decoded to UTF-8.
+//
+// n == 0 keeps the default, DefaultMaxTokenBytes. A negative n removes the
+// limit, for trusted input only.
 func WithMaxTokenBytes(n int64) ReaderOption {
 	return func(r *Reader) {
-		r.maxTokenBytes = n
+		r.maxTokenBytes = cmp.Or(n, DefaultMaxTokenBytes)
 	}
 }
 
@@ -139,11 +146,27 @@ func WithMaxTokenBytes(n int64) ReaderOption {
 // decodes as a whole: ARTICLE, HEADER, CATALOG_STRUCTURE,
 // CLASSIFICATION_GROUP and ARTICLE_TO_CATALOGGROUP_MAP. The decoded element is
 // held in memory until its handler returns, so the limit bounds the memory one
-// element can take, including any token inside it. The default is
-// DefaultMaxElementBytes; n <= 0 removes the limit.
+// element can take, including any token inside it.
+//
+// n == 0 keeps the default, DefaultMaxElementBytes. A negative n removes the
+// limit, for trusted input only.
 func WithMaxElementBytes(n int64) ReaderOption {
 	return func(r *Reader) {
-		r.maxElementBytes = n
+		r.maxElementBytes = cmp.Or(n, DefaultMaxElementBytes)
+	}
+}
+
+// WithMaxCatalogGroupMapBytes limits the heap the ARTICLE_TO_CATALOGGROUP_MAP
+// entries of a document may take. The Reader collects them in its first pass
+// to set Article.CatalogGroupIDs, so they stay in memory for the whole
+// read. A mapping takes its two IDs plus about 250 bytes; a repeated mapping
+// takes nothing.
+//
+// n == 0 keeps the default, DefaultMaxCatalogGroupMapBytes. A negative n
+// removes the limit, for trusted input only.
+func WithMaxCatalogGroupMapBytes(n int64) ReaderOption {
+	return func(r *Reader) {
+		r.maxGroupMapBytes = cmp.Or(n, DefaultMaxCatalogGroupMapBytes)
 	}
 }
 
@@ -151,9 +174,9 @@ func WithMaxElementBytes(n int64) ReaderOption {
 //
 // You must pass a context, which can be canceled to stop reading.
 //
-// Do returns an error matching ErrLimitExceeded when a token or an element
-// is larger than its limit (see WithMaxTokenBytes and WithMaxElementBytes) or
-// elements nest more than 10,000 levels deep.
+// Do returns an error matching ErrLimitExceeded when the input exceeds one of
+// the Reader's limits (see WithMaxTokenBytes, WithMaxElementBytes and
+// WithMaxCatalogGroupMapBytes) or elements nest more than 10,000 levels deep.
 //
 // The handler may implement any combination of HeaderHandler,
 // CatalogGroupHandler, ClassificationGroupHandler, ArticleHandler and
@@ -191,6 +214,7 @@ func (r *Reader) Do(ctx context.Context, handler any) error {
 	var numCatalogGroups int
 	var numClassifGroups int
 	var rl *rate.Limiter
+	groups := internal.NewGroupMap(r.maxGroupMapBytes)
 
 	// 1st pass
 	if r.progress != nil {
@@ -223,7 +247,9 @@ func (r *Reader) Do(ctx context.Context, handler any) error {
 				if err := dec.DecodeElement(&m, &se); err != nil {
 					return fmt.Errorf("bmecat/reader: unable to decode ARTICLE_TO_CATALOGGROUP_MAP around byte offset %d: %w", dec.InputOffset(), err)
 				}
-				r.artToCatalogGroup[m.ArticleID] = append(r.artToCatalogGroup[m.ArticleID], m.CatalogGroupID)
+				if err := groups.Add(m.ArticleID, m.CatalogGroupID); err != nil {
+					return fmt.Errorf("bmecat/reader: unable to record ARTICLE_TO_CATALOGGROUP_MAP around byte offset %d: %w", dec.InputOffset(), err)
+				}
 			}
 		}
 		if r.progress != nil && rl.Allow() {
@@ -268,7 +294,7 @@ func (r *Reader) Do(ctx context.Context, handler any) error {
 				hdr.NumberOfArticles = numArticles
 				hdr.NumberOfCatalogGroups = numCatalogGroups
 				hdr.NumberOfClassificationGroups = numClassifGroups
-				hdr.NumberOfArticleToCatalogGroupMaps = len(r.artToCatalogGroup)
+				hdr.NumberOfArticleToCatalogGroupMaps = groups.Len()
 				if h.Header != nil {
 					if err := h.Header.HandleHeader(&hdr); err != nil {
 						if err == io.EOF {
@@ -305,9 +331,7 @@ func (r *Reader) Do(ctx context.Context, handler any) error {
 				}
 				if h.Article != nil {
 					// Inject catalog group mappings
-					if ids, ok := r.artToCatalogGroup[a.SupplierAID]; ok {
-						a.CatalogGroupIDs = ids
-					}
+					a.CatalogGroupIDs = groups.Groups(a.SupplierAID)
 					// Call handler
 					if err := h.Article.HandleArticle(&a); err != nil {
 						return fmt.Errorf("bmecat/reader: handler for ARTICLE %q returned an error around byte offset %d: %w", a.SupplierAID, dec.InputOffset(), err)

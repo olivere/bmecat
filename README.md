@@ -75,11 +75,14 @@ if err := r.Do(context.Background(), catalogPrinter{}); err != nil {
 `encoding/xml` holds a whole XML token in memory, and the reader decodes each
 `PRODUCT` or `ARTICLE` as a whole. Without a bound, a single 1 GiB text node,
 which compresses to about 1 MB, takes several GiB of heap. So the reader
-limits the input bytes of one token (`WithMaxTokenBytes`) and of one decoded
-element such as a product (`WithMaxElementBytes`). Both default to 8 MiB; a
-content-rich product is about 8 KiB. Elements may nest at most 10,000 levels
-deep. Past a limit, `Do`, `DetectVersion` and `DetectTransaction` stop with an
-error matching `ErrLimitExceeded`:
+limits the input bytes of one token (`WithMaxTokenBytes`, which also covers
+what `encoding/xml` keeps for the open elements) and of one decoded element
+such as a product (`WithMaxElementBytes`), both 8 MiB by default; a
+content-rich product is about 8 KiB. `WithMaxCatalogGroupMapBytes` limits the
+product-to-group mappings the reader collects before the products, 512 MiB by
+default. Elements may nest at most 10,000 levels deep. Past a limit, `Do`,
+`DetectVersion` and `DetectTransaction` stop with an error matching
+`ErrLimitExceeded`:
 
 ```go
 r := bmecat.NewReader(strings.NewReader(doc), bmecat.WithMaxElementBytes(1<<20))
@@ -89,8 +92,11 @@ if errors.Is(err, bmecat.ErrLimitExceeded) {
 }
 ```
 
-Passing 0 removes a limit, for input you trust. The `bmecat12` and
-`bmecat2005` readers take the same options and return the same error value.
+Passing 0 keeps a default; a negative value removes the limit, for trusted
+input only. The byte limits count input bytes before charset decoding. The
+`bmecat12` and `bmecat2005` readers take the same options and return the same
+error value. The [package documentation](https://pkg.go.dev/github.com/olivere/bmecat#hdr-Limits_for_untrusted_input)
+has the details.
 
 ## Writing a catalog
 
