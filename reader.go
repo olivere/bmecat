@@ -1,6 +1,7 @@
 package bmecat
 
 import (
+	"cmp"
 	"context"
 	"encoding/xml"
 	"errors"
@@ -22,6 +23,28 @@ var (
 	// ErrUnsupportedVersion reports that the BMECAT element declares a version
 	// other than 1.2 or 2005. The wrapping error names the declared version.
 	ErrUnsupportedVersion = errors.New("bmecat: unsupported BMECAT version")
+
+	// ErrLimitExceeded reports that the input exceeds one of the Reader's
+	// limits (see WithMaxTokenBytes, WithMaxElementBytes and
+	// WithMaxCatalogGroupMapBytes), or that elements nest more than 10,000
+	// levels deep. It is the same value as bmecat12.ErrLimitExceeded and
+	// bmecat2005.ErrLimitExceeded, so one errors.Is check covers all three
+	// readers.
+	ErrLimitExceeded = internal.ErrLimitExceeded
+)
+
+const (
+	// DefaultMaxTokenBytes is the limit on one XML token unless
+	// WithMaxTokenBytes sets another: 8 MiB.
+	DefaultMaxTokenBytes = internal.DefaultMaxTokenBytes
+
+	// DefaultMaxElementBytes is the limit on one decoded element unless
+	// WithMaxElementBytes sets another: 8 MiB.
+	DefaultMaxElementBytes = internal.DefaultMaxElementBytes
+
+	// DefaultMaxCatalogGroupMapBytes is the limit on the product-to-group
+	// mappings unless WithMaxCatalogGroupMapBytes sets another: 512 MiB.
+	DefaultMaxCatalogGroupMapBytes = internal.DefaultMaxGroupMapBytes
 )
 
 // CharsetReaderFunc typedef's the CharsetReader from the Decoder in encoding/xml.
@@ -35,23 +58,33 @@ type CharsetReaderFunc func(charset string, input io.Reader) (io.Reader, error)
 // Do and DetectVersion return errors matching ErrNoBMECAT or
 // ErrUnsupportedVersion when the input cannot be identified as a supported
 // BMEcat document, so callers can tell those cases from I/O errors with
-// errors.Is.
+// errors.Is. Do, DetectVersion and DetectTransaction return an error matching
+// ErrLimitExceeded when the input exceeds one of the Reader's limits (see
+// WithMaxTokenBytes, WithMaxElementBytes and WithMaxCatalogGroupMapBytes) or
+// elements nest more than 10,000 levels deep.
 //
 // Reader is the recommended entry point. Callers that need raw, version-
 // specific fidelity can still use the bmecat12 and bmecat2005 packages
 // directly.
 type Reader struct {
-	r             io.ReadSeeker
-	charsetReader CharsetReaderFunc
-	progress      ReaderProgress
+	r                io.ReadSeeker
+	charsetReader    CharsetReaderFunc
+	progress         ReaderProgress
+	maxTokenBytes    int64
+	maxElementBytes  int64
+	maxGroupMapBytes int64
 }
 
-// NewReader creates a new Reader over r. Options such as WithCharsetReader and
-// WithReaderProgress may be passed.
+// NewReader creates a new Reader over r. Options such as WithCharsetReader,
+// WithReaderProgress and the limits (WithMaxTokenBytes, WithMaxElementBytes,
+// WithMaxCatalogGroupMapBytes) may be passed.
 func NewReader(r io.ReadSeeker, options ...ReaderOption) *Reader {
 	reader := &Reader{
-		r:             r,
-		charsetReader: internal.AutoCharsetReader,
+		r:                r,
+		charsetReader:    internal.AutoCharsetReader,
+		maxTokenBytes:    DefaultMaxTokenBytes,
+		maxElementBytes:  DefaultMaxElementBytes,
+		maxGroupMapBytes: DefaultMaxCatalogGroupMapBytes,
 	}
 	for _, o := range options {
 		o(reader)
@@ -82,6 +115,59 @@ func WithReaderProgress(f ReaderProgress) ReaderOption {
 	}
 }
 
+// WithMaxTokenBytes limits the input bytes of one XML token: a text node,
+// comment, CDATA section, processing instruction, directive, or a start tag
+// with its attributes. encoding/xml holds a whole token in memory, so the
+// limit bounds the memory one token can take. The names and namespace
+// declarations encoding/xml keeps for the elements open at one time count
+// against the same limit. Every token must fit it, version and transaction
+// detection included, except that while the Reader decodes an element as a
+// whole (see WithMaxElementBytes) only the element limit applies. The limit
+// counts bytes before charset decoding: a single-byte charset such as
+// windows-1252 can grow a token up to three times when decoded to UTF-8. A
+// start tag made of many small attributes just under the limit takes about
+// as much heap as the largest element (see WithMaxElementBytes), some 350 MiB
+// at the default.
+//
+// n == 0 keeps the default, DefaultMaxTokenBytes. A negative n removes the
+// limit, for trusted input only.
+func WithMaxTokenBytes(n int64) ReaderOption {
+	return func(r *Reader) {
+		r.maxTokenBytes = cmp.Or(n, DefaultMaxTokenBytes)
+	}
+}
+
+// WithMaxElementBytes limits the input bytes of one element the Reader
+// decodes or skips as a whole: a PRODUCT or ARTICLE, the HEADER, a catalog
+// group, a classification group or a product-to-group mapping. The decoded
+// element is held in memory until its handler returns, so the limit bounds
+// the memory one element can take, including any token inside it.
+//
+// n == 0 keeps the default, DefaultMaxElementBytes. A negative n removes the
+// limit, for trusted input only.
+func WithMaxElementBytes(n int64) ReaderOption {
+	return func(r *Reader) {
+		r.maxElementBytes = cmp.Or(n, DefaultMaxElementBytes)
+	}
+}
+
+// WithMaxCatalogGroupMapBytes limits the heap the product-to-group mappings
+// (ARTICLE_TO_CATALOGGROUP_MAP, PRODUCT_TO_CATALOGGROUP_MAP) of a document
+// may take. The Reader collects them before the products to set
+// Product.CatalogGroupIDs, so they stay in memory for the whole read. A
+// product's first mapping takes its two IDs plus about 250 bytes, each
+// further group of the product its group ID plus about 130 bytes, and a
+// repeated mapping nothing. These figures assume Go's maps at their worst
+// load, so a document usually takes less.
+//
+// n == 0 keeps the default, DefaultMaxCatalogGroupMapBytes. A negative n
+// removes the limit, for trusted input only.
+func WithMaxCatalogGroupMapBytes(n int64) ReaderOption {
+	return func(r *Reader) {
+		r.maxGroupMapBytes = cmp.Or(n, DefaultMaxCatalogGroupMapBytes)
+	}
+}
+
 // DetectVersion reports the BMEcat version of the document without consuming
 // it for the caller: it seeks back to the start before returning.
 //
@@ -92,8 +178,7 @@ func (r *Reader) DetectVersion() (Version, error) {
 	if _, err := r.r.Seek(0, io.SeekStart); err != nil {
 		return 0, err
 	}
-	dec := xml.NewDecoder(r.r)
-	dec.CharsetReader = r.charsetReader
+	dec := internal.NewDecoder(r.r, r.charsetReader, r.maxTokenBytes, r.maxElementBytes)
 	defer r.r.Seek(0, io.SeekStart)
 
 	for {
@@ -136,8 +221,7 @@ func (r *Reader) DetectTransaction() (Transaction, error) {
 	if _, err := r.r.Seek(0, io.SeekStart); err != nil {
 		return 0, err
 	}
-	dec := xml.NewDecoder(r.r)
-	dec.CharsetReader = r.charsetReader
+	dec := internal.NewDecoder(r.r, r.charsetReader, r.maxTokenBytes, r.maxElementBytes)
 	defer r.r.Seek(0, io.SeekStart)
 
 	var inBMECAT bool
@@ -167,7 +251,7 @@ func (r *Reader) DetectTransaction() (Transaction, error) {
 			return tx, nil
 		}
 		// Skip other children (e.g. HEADER) without descending into them.
-		if err := dec.Skip(); err != nil {
+		if err := dec.Skip(se.Name.Local); err != nil {
 			return 0, err
 		}
 	}
@@ -224,6 +308,9 @@ func (r *Reader) Do(ctx context.Context, handler any) error {
 func (r *Reader) do12(ctx context.Context, handler any, transaction Transaction) error {
 	opts := []bmecat12.ReaderOption{
 		bmecat12.WithCharsetReader(bmecat12.CharsetReaderFunc(r.charsetReader)),
+		bmecat12.WithMaxTokenBytes(r.maxTokenBytes),
+		bmecat12.WithMaxElementBytes(r.maxElementBytes),
+		bmecat12.WithMaxCatalogGroupMapBytes(r.maxGroupMapBytes),
 	}
 	if r.progress != nil {
 		opts = append(opts, bmecat12.WithReaderProgress(bmecat12.ReaderProgress(r.progress)))
@@ -234,6 +321,9 @@ func (r *Reader) do12(ctx context.Context, handler any, transaction Transaction)
 func (r *Reader) do2005(ctx context.Context, handler any, transaction Transaction) error {
 	opts := []bmecat2005.ReaderOption{
 		bmecat2005.WithCharsetReader(bmecat2005.CharsetReaderFunc(r.charsetReader)),
+		bmecat2005.WithMaxTokenBytes(r.maxTokenBytes),
+		bmecat2005.WithMaxElementBytes(r.maxElementBytes),
+		bmecat2005.WithMaxCatalogGroupMapBytes(r.maxGroupMapBytes),
 	}
 	if r.progress != nil {
 		opts = append(opts, bmecat2005.WithReaderProgress(bmecat2005.ReaderProgress(r.progress)))

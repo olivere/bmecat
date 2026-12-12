@@ -2,6 +2,7 @@ package bmecat_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -79,6 +80,26 @@ func ExampleReader_DetectVersion() {
 	fmt.Printf("version %s\n", v)
 	// Output:
 	// version 1.2
+}
+
+// ExampleWithMaxElementBytes reads a catalog with a tighter limit on one
+// product than the default and tells an oversized product from other errors.
+func ExampleWithMaxElementBytes() {
+	doc := `<BMECAT version="2005"><HEADER><CATALOG><LANGUAGE>deu</LANGUAGE>` +
+		`<CATALOG_ID>CAT1</CATALOG_ID><CATALOG_VERSION>1.0</CATALOG_VERSION>` +
+		`<CATALOG_NAME>Keywords</CATALOG_NAME></CATALOG></HEADER><T_NEW_CATALOG><PRODUCT>` +
+		`<SUPPLIER_PID>1000</SUPPLIER_PID><PRODUCT_DETAILS>` +
+		strings.Repeat("<KEYWORD>widget</KEYWORD>", 50_000) +
+		`</PRODUCT_DETAILS></PRODUCT></T_NEW_CATALOG></BMECAT>`
+
+	r := bmecat.NewReader(strings.NewReader(doc), bmecat.WithMaxElementBytes(1<<20))
+	err := r.Do(context.Background(), catalogPrinter{})
+	if errors.Is(err, bmecat.ErrLimitExceeded) {
+		fmt.Println("the catalog has a product larger than 1 MiB")
+	}
+	// Output:
+	// Catalog "Keywords" (BMEcat 2005)
+	// the catalog has a product larger than 1 MiB
 }
 
 // springCatalog is a neutral CatalogWriter: it supplies the header and streams

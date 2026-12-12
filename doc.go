@@ -84,6 +84,55 @@ standard, it decodes ISO-8859-1 as Windows-1252 and GB2312 as GBK, which is how
 most catalogs with those labels are actually encoded. Other encodings, such as
 IBM437 or UTF-32, fail with an error.
 
+# Limits for untrusted input
+
+encoding/xml holds a whole XML token in memory, and the reader decodes each
+PRODUCT or ARTICLE as a whole, so a single huge text node, or a product made of
+millions of small elements, would take memory in proportion to its size. The
+reader bounds what one document can make it hold:
+
+  - [WithMaxTokenBytes] limits the input bytes of one token: a text node,
+    comment, CDATA section, processing instruction, directive, or a start tag
+    with its attributes. The names and namespace declarations encoding/xml
+    keeps for the elements open at one time count against the same limit.
+  - [WithMaxElementBytes] limits the input bytes of one element the reader
+    decodes or skips as a whole: a product, the header, a catalog or
+    classification group, a product-to-group mapping. While the reader decodes
+    such an element, only this limit applies to the tokens inside it.
+  - [WithMaxCatalogGroupMapBytes] limits the heap of the product-to-group
+    mappings, which the reader collects before the products to set
+    [Product.CatalogGroupIDs]. A product's first mapping takes its two IDs
+    plus about 250 bytes, each further group of the product its group ID
+    plus about 130 bytes. A repeated mapping is dropped and costs nothing.
+  - Elements may nest at most 10,000 levels deep, the depth encoding/xml
+    allows when unmarshaling. This bound is fixed.
+
+The token and element limits default to 8 MiB ([DefaultMaxTokenBytes],
+[DefaultMaxElementBytes]); a content-rich product is about 8 KiB. Decoding an
+element of many tiny children takes up to about 40 times its input size in
+heap, so the default element limit costs at most some 350 MiB. A start tag
+made of many small attributes just under the default token limit takes about
+as much, and one made of namespace declarations makes encoding/xml allocate
+about 32 times its size before the reader can reject it. The mapping budget
+defaults to 512 MiB ([DefaultMaxCatalogGroupMapBytes]), some 2 million
+products with one group each.
+
+The byte limits count raw input bytes before charset decoding, so a
+single-byte charset such as windows-1252 can grow a token up to three times
+when decoded to UTF-8. A token or element at its limit always passes; the
+reader tolerates up to 64 KiB more for the bytes encoding/xml reads ahead.
+Past a limit, [Reader.Do], [Reader.DetectVersion] and
+[Reader.DetectTransaction] return an error matching [ErrLimitExceeded]:
+
+	r := bmecat.NewReader(file, bmecat.WithMaxElementBytes(1<<20))
+	if err := r.Do(ctx, handler); errors.Is(err, bmecat.ErrLimitExceeded) {
+		// The document exceeds one of the reader's limits.
+	}
+
+Passing 0 to one of the options keeps its default. A negative value removes
+the limit, for trusted input only. The bmecat12 and bmecat2005 readers take
+the same options and return the same error value.
+
 # Version-neutral writing
 
 [Writer] is the streaming, write-path counterpart of [Reader]: a caller
