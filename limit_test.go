@@ -462,3 +462,91 @@ func TestReadLimitsCatalogGroupMap(t *testing.T) {
 		})
 	}
 }
+
+// heapHandler records the live heap when the reader hands it the header. The
+// header comes after the reader collected the product-to-group mappings and
+// before any product, so the heap then holds the mappings.
+type heapHandler struct{ heap uint64 }
+
+func (h *heapHandler) HandleHeader(*bmecat.Header) error {
+	h.heap = liveHeap()
+	return nil
+}
+
+func liveHeap() uint64 {
+	runtime.GC()
+	var m runtime.MemStats
+	runtime.ReadMemStats(&m)
+	return m.HeapAlloc
+}
+
+// TestReadLimitsCatalogGroupMapLongIDs maps a product to many groups, or a
+// group to many products, through 1 MiB IDs. The reader keeps a product ID
+// once however many groups the product has, so many groups of a long product
+// ID stay within the budget. Every pair keeps its own group ID, so a long
+// group ID of many products exceeds it.
+func TestReadLimitsCatalogGroupMapLongIDs(t *testing.T) {
+	const (
+		budget   = 4 << 20
+		mappings = 16
+		// The live heap besides the mappings: decoder buffers, the header.
+		slack = 1 << 20
+	)
+	id := strings.Repeat("I", 1<<20)
+	versions := []struct {
+		name, head, mapping, tail string // mapping formats product and group ID
+	}{
+		{
+			name:    "BMEcat 1.2",
+			head:    utf8Decl + `<BMECAT version="1.2"><HEADER><CATALOG><LANGUAGE>deu</LANGUAGE><CATALOG_ID>C</CATALOG_ID><CATALOG_VERSION>1</CATALOG_VERSION></CATALOG></HEADER><T_NEW_CATALOG>`,
+			mapping: `<ARTICLE_TO_CATALOGGROUP_MAP><ART_ID>%s</ART_ID><CATALOG_GROUP_ID>%s</CATALOG_GROUP_ID></ARTICLE_TO_CATALOGGROUP_MAP>`,
+			tail:    `</T_NEW_CATALOG></BMECAT>`,
+		},
+		{
+			name:    "BMEcat 2005",
+			head:    utf8Decl + `<BMECAT version="2005"><HEADER><CATALOG><LANGUAGE>deu</LANGUAGE><CATALOG_ID>C</CATALOG_ID><CATALOG_VERSION>1</CATALOG_VERSION></CATALOG></HEADER><T_NEW_CATALOG>`,
+			mapping: `<PRODUCT_TO_CATALOGGROUP_MAP><PROD_ID>%s</PROD_ID><CATALOG_GROUP_ID>%s</CATALOG_GROUP_ID></PRODUCT_TO_CATALOGGROUP_MAP>`,
+			tail:    `</T_NEW_CATALOG></BMECAT>`,
+		},
+	}
+	tests := []struct {
+		name    string
+		pair    func(i int) (product, group string)
+		wantErr bool
+	}{
+		{name: "long product ID", pair: func(i int) (string, string) { return id, fmt.Sprintf("G%d", i) }},
+		{name: "long group ID", pair: func(i int) (string, string) { return fmt.Sprintf("P%d", i), id }, wantErr: true},
+	}
+	for _, v := range versions {
+		for _, tt := range tests {
+			t.Run(v.name+", "+tt.name, func(t *testing.T) {
+				var b strings.Builder
+				b.WriteString(v.head)
+				for i := range mappings {
+					product, group := tt.pair(i)
+					fmt.Fprintf(&b, v.mapping, product, group)
+				}
+				b.WriteString(v.tail)
+				doc := strings.NewReader(b.String())
+
+				h := &heapHandler{}
+				before := liveHeap()
+				err := bmecat.NewReader(doc, bmecat.WithMaxCatalogGroupMapBytes(budget)).Do(context.Background(), h)
+				if tt.wantErr {
+					if !errors.Is(err, bmecat.ErrLimitExceeded) {
+						t.Fatalf("want ErrLimitExceeded, have %v", err)
+					}
+					return
+				}
+				if err != nil {
+					t.Fatalf("want no error, have %v", err)
+				}
+				live := int64(h.heap) - int64(before)
+				t.Logf("live heap of %d mappings: %d KiB", mappings, live>>10)
+				if live > budget+slack {
+					t.Errorf("want at most %d MiB of live heap under a %d MiB budget, have %d MiB", (budget+slack)>>20, budget>>20, live>>20)
+				}
+			})
+		}
+	}
+}

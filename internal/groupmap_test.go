@@ -2,6 +2,8 @@ package internal
 
 import (
 	"errors"
+	"fmt"
+	"runtime"
 	"slices"
 	"testing"
 )
@@ -44,5 +46,77 @@ func TestGroupMapBudget(t *testing.T) {
 	// A pair recorded before costs nothing, even past the budget.
 	if err := m.Add("p", "aa"); err != nil {
 		t.Errorf("want a repeated pair accepted, have %v", err)
+	}
+}
+
+// TestGroupMapEstimate checks that the bytes a GroupMap charges bound the
+// live heap it takes, for product and group IDs of typical lengths. Every
+// call to Add gets freshly allocated strings, as from the XML decoder. The
+// sizes put Go's maps near their worst load, just after they grew. The
+// estimate assumes that load, so at other sizes it may exceed the live heap,
+// but never by more than a factor of two.
+func TestGroupMapEstimate(t *testing.T) {
+	tests := []struct {
+		name             string
+		products, groups int
+		productID, group string // format with the product and group number
+	}{
+		{name: "1 group per product, 10-byte IDs", products: 250_000, groups: 1, productID: "P%09d", group: "G%05d"},
+		{name: "4 groups per product, 10-byte IDs", products: 250_000, groups: 4, productID: "P%09d", group: "G%05d"},
+		{name: "16 groups per product, 10-byte IDs", products: 62_500, groups: 16, productID: "P%09d", group: "G%05d"},
+		{name: "4 groups per product, 40-byte IDs", products: 125_000, groups: 4, productID: "%040d", group: "%040d"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			before := liveHeap()
+			m := NewGroupMap(-1)
+			for p := range tt.products {
+				for g := range tt.groups {
+					if err := m.Add(fmt.Sprintf(tt.productID, p), fmt.Sprintf(tt.group, g)); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			live := int64(liveHeap()) - int64(before)
+			runtime.KeepAlive(m)
+			t.Logf("charged %d KiB, live heap %d KiB", m.n>>10, live>>10)
+			if live > m.n {
+				t.Errorf("want live heap at most the %d KiB charged, have %d KiB", m.n>>10, live>>10)
+			}
+			if live < m.n/2 {
+				t.Errorf("want live heap at least half the %d KiB charged, have %d KiB", m.n>>10, live>>10)
+			}
+		})
+	}
+}
+
+func liveHeap() uint64 {
+	runtime.GC()
+	var m runtime.MemStats
+	runtime.ReadMemStats(&m)
+	return m.HeapAlloc
+}
+
+func TestStringBytes(t *testing.T) {
+	tests := []struct {
+		n    int
+		want int64
+	}{
+		{0, 0},
+		{1, 16},
+		{16, 16},
+		{17, 32},
+		{127, 128},
+		{128, 160},
+		{4097, 5121},
+		{32 << 10, 40 << 10},
+		{32<<10 + 1, 40 << 10},
+		{1 << 20, 1 << 20},
+		{1<<20 + 1, 1<<20 + 8<<10},
+	}
+	for _, tt := range tests {
+		if have := stringBytes(tt.n); have != tt.want {
+			t.Errorf("stringBytes(%d): want %d, have %d", tt.n, tt.want, have)
+		}
 	}
 }

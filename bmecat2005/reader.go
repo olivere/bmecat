@@ -132,7 +132,9 @@ const (
 // Reader decodes an element as a whole (see WithMaxElementBytes) only the
 // element limit applies. The limit counts bytes before charset decoding: a
 // single-byte charset such as windows-1252 can grow a token up to three
-// times when decoded to UTF-8.
+// times when decoded to UTF-8. A start tag made of many small attributes
+// just under the limit takes about as much heap as the largest element (see
+// WithMaxElementBytes), some 350 MiB at the default.
 //
 // n == 0 keeps the default, DefaultMaxTokenBytes. A negative n removes the
 // limit, for trusted input only.
@@ -159,8 +161,10 @@ func WithMaxElementBytes(n int64) ReaderOption {
 // WithMaxCatalogGroupMapBytes limits the heap the PRODUCT_TO_CATALOGGROUP_MAP
 // entries of a document may take. The Reader collects them in its first pass
 // to set Product.CatalogGroupIDs, so they stay in memory for the whole
-// read. A mapping takes its two IDs plus about 250 bytes; a repeated mapping
-// takes nothing.
+// read. A product's first mapping takes its two IDs plus about 250 bytes, each
+// further group of the product its group ID plus about 130 bytes, and a
+// repeated mapping nothing. These figures assume Go's maps at their worst
+// load, so a document usually takes less.
 //
 // n == 0 keeps the default, DefaultMaxCatalogGroupMapBytes. A negative n
 // removes the limit, for trusted input only.
