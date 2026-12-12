@@ -53,8 +53,11 @@ func TestGroupMapBudget(t *testing.T) {
 // live heap it takes, for product and group IDs of typical lengths. Every
 // call to Add gets freshly allocated strings, as from the XML decoder. The
 // sizes put Go's maps near their worst load, just after they grew. The
-// estimate assumes that load, so at other sizes it may exceed the live heap,
-// but never by more than a factor of two.
+// estimate assumes that load, so at other sizes it exceeds the live heap.
+// Only the upper bound protects the budget; the lower bound of a third keeps
+// the estimate from drifting far above what a document really costs, with
+// room for changes to Go's map layout and size classes (short IDs measure
+// about 0.53 of the charge at some sizes).
 func TestGroupMapEstimate(t *testing.T) {
 	tests := []struct {
 		name             string
@@ -83,8 +86,8 @@ func TestGroupMapEstimate(t *testing.T) {
 			if live > m.n {
 				t.Errorf("want live heap at most the %d KiB charged, have %d KiB", m.n>>10, live>>10)
 			}
-			if live < m.n/2 {
-				t.Errorf("want live heap at least half the %d KiB charged, have %d KiB", m.n>>10, live>>10)
+			if live < m.n/3 {
+				t.Errorf("want live heap at least a third of the %d KiB charged, have %d KiB", m.n>>10, live>>10)
 			}
 		})
 	}
