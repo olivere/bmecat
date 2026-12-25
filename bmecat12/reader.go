@@ -242,6 +242,9 @@ func (r *Reader) Do(ctx context.Context, handler any) error {
 			switch se.Name.Local {
 			case "ARTICLE":
 				numArticles++
+				if err := dec.SkipContent(ctx); err != nil {
+					return err
+				}
 			case "CATALOG_STRUCTURE":
 				numCatalogGroups++
 			case "CLASSIFICATION_GROUP":

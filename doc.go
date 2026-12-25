@@ -77,6 +77,14 @@ in phase 1, mirroring [Reader.DetectVersion]:
 The same value is also surfaced on [Header.Transaction] during Do, for callers
 that read it as part of a full parse.
 
+The reader reads the file twice. The first pass counts the products and groups
+and collects the product-to-group mappings, which BMEcat stores behind the
+products, before any handler is called. It skips the content of the products and
+only checks that their tags match, so a file that is cut off is reported before
+any handler is called, while any other error inside a product is reported when
+the second pass gets there, after handlers were called for the products before
+it.
+
 The reader decodes any encoding the XML prolog declares by a label of the
 WHATWG Encoding Standard: UTF-8, the ISO-8859 family, Windows code pages, and
 CJK encodings such as GBK, GB18030, Big5, Shift-JIS and EUC-KR. Following that

@@ -63,14 +63,28 @@ type Decoder struct {
 	maxElement int64
 	open       []int64 // bytes kept for each element Token opened
 	openBytes  int64   // sum of open
+
+	src          *source
+	skippedBytes int64 // bytes SkipContent hid from dec
+	skippedLines int   // line breaks SkipContent hid from dec
 }
 
 // NewDecoder returns a Decoder over r.
 func NewDecoder(r io.Reader, charsetReader func(string, io.Reader) (io.Reader, error), maxToken, maxElement int64) *Decoder {
 	lr := &limitReader{r: r, tokenMax: -1, elemMax: -1}
-	dec := xml.NewDecoder(lr)
-	dec.CharsetReader = charsetReader
-	return &Decoder{dec: dec, lr: lr, maxToken: maxToken, maxElement: maxElement}
+	d := &Decoder{lr: lr, maxToken: maxToken, maxElement: maxElement, src: newSource(lr)}
+	d.dec = xml.NewDecoder(d.src)
+	if charsetReader != nil {
+		d.dec.CharsetReader = func(charset string, input io.Reader) (io.Reader, error) {
+			r, err := charsetReader(charset, input)
+			if err != nil || r == nil {
+				return r, err
+			}
+			d.src = newSource(r)
+			return d.src, nil
+		}
+	}
+	return d
 }
 
 // Token returns the next XML token, as xml.Decoder.Token does.
@@ -78,23 +92,25 @@ func (d *Decoder) Token() (xml.Token, error) {
 	d.lr.limitToken(d.maxToken)
 	t, err := d.dec.Token()
 	if err != nil {
-		return t, err
+		return t, d.fixLine(err)
 	}
 	switch t := t.(type) {
 	case xml.StartElement:
-		if len(d.open) >= MaxDepth {
-			return nil, fmt.Errorf("%w: elements nest deeper than %d levels", ErrLimitExceeded, MaxDepth)
-		}
-		kept := openElementBytes(t)
-		d.open = append(d.open, kept)
-		d.openBytes += kept
-		if d.maxToken >= 0 && d.openBytes > d.maxToken {
-			return nil, fmt.Errorf("%w: the open elements take more than %d bytes", ErrLimitExceeded, d.maxToken)
+		if err := d.openElement(openElementBytes(t)); err != nil {
+			return nil, err
 		}
 	case xml.EndElement:
 		d.closeElement()
 	}
 	return t, nil
+}
+
+// fixLine adds the lines SkipContent hid from xml.Decoder to its syntax errors.
+func (d *Decoder) fixLine(err error) error {
+	if se, ok := err.(*xml.SyntaxError); ok && d.skippedLines > 0 {
+		return &xml.SyntaxError{Msg: se.Msg, Line: se.Line + d.skippedLines}
+	}
+	return err
 }
 
 // openElementBytes estimates what xml.Decoder keeps while the element start
@@ -108,6 +124,20 @@ func openElementBytes(start xml.StartElement) int64 {
 		}
 	}
 	return n
+}
+
+// openElement records an element for which xml.Decoder keeps the given number
+// of bytes while it is open.
+func (d *Decoder) openElement(kept int64) error {
+	if len(d.open) >= MaxDepth {
+		return fmt.Errorf("%w: elements nest deeper than %d levels", ErrLimitExceeded, MaxDepth)
+	}
+	d.open = append(d.open, kept)
+	d.openBytes += kept
+	if d.maxToken >= 0 && d.openBytes > d.maxToken {
+		return fmt.Errorf("%w: the open elements take more than %d bytes", ErrLimitExceeded, d.maxToken)
+	}
+	return nil
 }
 
 // closeElement forgets the innermost open element.
@@ -128,7 +158,7 @@ func (d *Decoder) DecodeElement(v any, start *xml.StartElement) error {
 	d.lr.limitElement(d.maxElement, start.Name.Local)
 	defer d.lr.limitElement(-1, "")
 	if err := d.dec.DecodeElement(v, start); err != nil {
-		return err
+		return d.fixLine(err)
 	}
 	d.closeElement()
 	return nil
@@ -151,7 +181,7 @@ func (d *Decoder) Skip(name string) error {
 // InputOffset returns the input stream byte offset of the current decoder
 // position, as xml.Decoder.InputOffset does.
 func (d *Decoder) InputOffset() int64 {
-	return d.dec.InputOffset()
+	return d.dec.InputOffset() + d.skippedBytes
 }
 
 // limitReader counts the bytes read through it against two budgets: one for
