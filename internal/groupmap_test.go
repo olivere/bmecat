@@ -59,6 +59,9 @@ func TestGroupMapBudget(t *testing.T) {
 // room for changes to Go's map layout and size classes (short IDs measure
 // about 0.53 of the charge at some sizes).
 func TestGroupMapEstimate(t *testing.T) {
+	if testing.Short() {
+		t.Skip("reads or allocates too much for the race detector")
+	}
 	tests := []struct {
 		name             string
 		products, groups int

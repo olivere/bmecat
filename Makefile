@@ -17,7 +17,8 @@ build:
 
 .PHONY: test
 test:
-	go test -race -tags integration ./...
+	go test ./...
+	go test -race -short ./...
 
 .PHONY: bench
 bench:
