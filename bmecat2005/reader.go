@@ -8,8 +8,6 @@ import (
 	"io"
 	"time"
 
-	"golang.org/x/time/rate"
-
 	"github.com/olivere/bmecat/internal"
 )
 
@@ -217,14 +215,12 @@ func (r *Reader) Do(ctx context.Context, handler any) error {
 	var numProducts int
 	var numCatalogGroups int
 	var numClassifGroups int
-	var rl *rate.Limiter
+	var reported time.Time // when progress was last reported
 	groups := internal.NewGroupMap(r.maxGroupMapBytes)
 
 	// 1st pass
 	if r.progress != nil {
 		r.progress(1, 0)
-		// Specify a rate limiter to only report progress once a second
-		rl = rate.NewLimiter(rate.Every(1*time.Second), 1)
 	}
 	dec := internal.NewDecoder(r.r, r.charsetReader, r.maxTokenBytes, r.maxElementBytes)
 	var stop bool
@@ -259,7 +255,8 @@ func (r *Reader) Do(ctx context.Context, handler any) error {
 				}
 			}
 		}
-		if r.progress != nil && rl.Allow() {
+		if r.progress != nil && time.Since(reported) >= time.Second {
+			reported = time.Now()
 			r.progress(1, dec.InputOffset())
 		}
 		select {
@@ -347,7 +344,8 @@ func (r *Reader) Do(ctx context.Context, handler any) error {
 				lastPID = p.SupplierPID
 			}
 		}
-		if r.progress != nil && rl.Allow() {
+		if r.progress != nil && time.Since(reported) >= time.Second {
+			reported = time.Now()
 			r.progress(2, dec.InputOffset())
 		}
 		select {

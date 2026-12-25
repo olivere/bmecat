@@ -52,11 +52,6 @@ type describer interface {
 	Describe() string
 }
 
-// exampler can be implemented by commands to print an example call.
-type exampler interface {
-	Examples() []string
-}
-
 // RegisterCommand registers a command to run for a given mode.
 func RegisterCommand(mode string, makeCmd func(Flags *flag.FlagSet) Command) {
 	if _, dup := modeCommand[mode]; dup {
@@ -96,28 +91,11 @@ func usage(msg string) {
 		}
 	}
 
-	Errorf("\nExamples:\n")
-	for _, mode := range modes {
-		ex, ok := modeCommand[mode].(exampler)
-		if !ok {
-			continue
-		}
-		exs := ex.Examples()
-		if len(exs) > 0 {
-			Errorf("\n")
-		}
-		for _, example := range exs {
-			Errorf("  %s %s %s\n", cmdName, mode, example)
-		}
-	}
-
 	Errorf("\nFor mode-specific help:\n\n  %s help <mode>\n", cmdName)
-	//flag.PrintDefaults()
 	Exit(1)
 }
 
 func help(mode string) {
-	cmdName := os.Args[0]
 	cmd, ok := modeCommand[mode]
 	if !ok {
 		usage(fmt.Sprintf("Unknown mode %q", mode))
@@ -131,12 +109,6 @@ func help(mode string) {
 	cmd.Usage()
 	if hasFlags(cmdFlags) {
 		cmdFlags.PrintDefaults()
-	}
-	if ex, ok := cmd.(exampler); ok {
-		Errorf("\nExamples:\n")
-		for _, example := range ex.Examples() {
-			Errorf("  %s %s %s\n", cmdName, mode, example)
-		}
 	}
 }
 
