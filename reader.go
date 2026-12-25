@@ -70,6 +70,7 @@ type Reader struct {
 	r                io.ReadSeeker
 	charsetReader    CharsetReaderFunc
 	progress         ReaderProgress
+	singlePass       bool
 	maxTokenBytes    int64
 	maxElementBytes  int64
 	maxGroupMapBytes int64
@@ -104,7 +105,8 @@ func WithCharsetReader(f CharsetReaderFunc) ReaderOption {
 }
 
 // ReaderProgress is the signature for reporting progress. It reports the
-// current pass of the underlying parser (1 or 2) and the byte offset.
+// current pass of the underlying parser (1 or 2, always 1 with WithSinglePass)
+// and the byte offset.
 type ReaderProgress func(pass int, offset int64)
 
 // WithReaderProgress specifies a callback invoked periodically as the file is
@@ -112,6 +114,27 @@ type ReaderProgress func(pass int, offset int64)
 func WithReaderProgress(f ReaderProgress) ReaderOption {
 	return func(r *Reader) {
 		r.progress = f
+	}
+}
+
+// WithSinglePass makes the Reader read the file once instead of twice, for
+// callers that only need the products themselves. It takes about half the
+// time, and HandleHeader is called right after the HEADER element was read.
+//
+// The Reader normally reads the whole file once before it calls any handler,
+// to collect what BMEcat stores behind the products. Without that pass:
+//
+//   - The NumberOf fields of Header are 0.
+//   - Product.CatalogGroupIDs is nil, because the product-to-group mappings
+//     follow the products.
+//   - Malformed XML, a truncated file or an exceeded limit is reported when
+//     the Reader gets there, after handlers were called for the elements
+//     before it.
+//   - Inside an element decoded as a whole, only WithMaxElementBytes applies:
+//     neither WithMaxTokenBytes nor the nesting limit is checked there.
+func WithSinglePass() ReaderOption {
+	return func(r *Reader) {
+		r.singlePass = true
 	}
 }
 
@@ -315,6 +338,9 @@ func (r *Reader) do12(ctx context.Context, handler any, transaction Transaction)
 	if r.progress != nil {
 		opts = append(opts, bmecat12.WithReaderProgress(bmecat12.ReaderProgress(r.progress)))
 	}
+	if r.singlePass {
+		opts = append(opts, bmecat12.WithSinglePass())
+	}
 	return bmecat12.NewReader(r.r, opts...).Do(ctx, newV12Adapter(handler, transaction))
 }
 
@@ -327,6 +353,9 @@ func (r *Reader) do2005(ctx context.Context, handler any, transaction Transactio
 	}
 	if r.progress != nil {
 		opts = append(opts, bmecat2005.WithReaderProgress(bmecat2005.ReaderProgress(r.progress)))
+	}
+	if r.singlePass {
+		opts = append(opts, bmecat2005.WithSinglePass())
 	}
 	return bmecat2005.NewReader(r.r, opts...).Do(ctx, newV2005Adapter(handler, transaction))
 }

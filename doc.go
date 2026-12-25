@@ -77,6 +77,17 @@ in phase 1, mirroring [Reader.DetectVersion]:
 The same value is also surfaced on [Header.Transaction] during Do, for callers
 that read it as part of a full parse.
 
+The reader reads the file twice: BMEcat stores the product-to-group mappings
+behind the products, so the first pass collects them, and the number of
+products and groups, before any handler is called. A caller that only needs the
+products themselves can skip that pass with [WithSinglePass]:
+
+	r := bmecat.NewReader(file, bmecat.WithSinglePass())
+
+It takes about half the time, but [Product.CatalogGroupIDs] stays nil, the
+NumberOf fields of [Header] stay 0, and malformed XML is reported only when the
+reader gets there, after handlers were called for the products before it.
+
 The reader decodes any encoding the XML prolog declares by a label of the
 WHATWG Encoding Standard: UTF-8, the ISO-8859 family, Windows code pages, and
 CJK encodings such as GBK, GB18030, Big5, Shift-JIS and EUC-KR. Following that

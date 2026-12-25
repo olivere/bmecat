@@ -124,7 +124,7 @@ func benchmarkWrite(b *testing.B, version bmecat.Version) {
 func BenchmarkWrite12(b *testing.B)   { benchmarkWrite(b, bmecat.Version12) }
 func BenchmarkWrite2005(b *testing.B) { benchmarkWrite(b, bmecat.Version2005) }
 
-func benchmarkRead(b *testing.B, version bmecat.Version) {
+func benchmarkRead(b *testing.B, version bmecat.Version, options ...bmecat.ReaderOption) {
 	var buf bytes.Buffer
 	cw := &sliceCatalogWriter{header: benchHeader(), products: benchProducts(benchProductCount)}
 	if err := bmecat.NewWriter(&buf, bmecat.WithVersion(version)).Do(context.Background(), cw); err != nil {
@@ -141,7 +141,7 @@ func benchmarkRead(b *testing.B, version bmecat.Version) {
 			b.Fatal(err)
 		}
 		h := &countingHandler{}
-		if err := bmecat.NewReader(src).Do(context.Background(), h); err != nil {
+		if err := bmecat.NewReader(src, options...).Do(context.Background(), h); err != nil {
 			b.Fatal(err)
 		}
 		if h.products != benchProductCount {
@@ -152,3 +152,11 @@ func benchmarkRead(b *testing.B, version bmecat.Version) {
 
 func BenchmarkRead12(b *testing.B)   { benchmarkRead(b, bmecat.Version12) }
 func BenchmarkRead2005(b *testing.B) { benchmarkRead(b, bmecat.Version2005) }
+
+func BenchmarkRead12SinglePass(b *testing.B) {
+	benchmarkRead(b, bmecat.Version12, bmecat.WithSinglePass())
+}
+
+func BenchmarkRead2005SinglePass(b *testing.B) {
+	benchmarkRead(b, bmecat.Version2005, bmecat.WithSinglePass())
+}

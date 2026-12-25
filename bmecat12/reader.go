@@ -57,6 +57,7 @@ type Reader struct {
 	r                io.ReadSeeker
 	charsetReader    CharsetReaderFunc
 	progress         ReaderProgress
+	singlePass       bool
 	maxTokenBytes    int64
 	maxElementBytes  int64
 	maxGroupMapBytes int64
@@ -91,7 +92,8 @@ func WithCharsetReader(f CharsetReaderFunc) ReaderOption {
 
 // ReaderProgress is the signature for reporting progress.
 // When set via WithReaderProgress, it returns the current pass of the
-// parser (currently 1 or 2) and the current byte offset into the XML file.
+// parser (1 or 2, always 1 with WithSinglePass) and the current byte offset
+// into the XML file.
 type ReaderProgress func(pass int, offset int64)
 
 // WithReaderProgress specifies a callback that is invoked periodically to
@@ -99,6 +101,27 @@ type ReaderProgress func(pass int, offset int64)
 func WithReaderProgress(f ReaderProgress) ReaderOption {
 	return func(r *Reader) {
 		r.progress = f
+	}
+}
+
+// WithSinglePass makes the Reader read the file once instead of twice, for
+// callers that only need the articles themselves. It takes about half the time,
+// and HandleHeader is called right after the HEADER element was read.
+//
+// The Reader normally reads the whole file once before it calls any handler,
+// to collect what BMEcat stores behind the articles. Without that pass:
+//
+//   - The NumberOf fields of Header are 0.
+//   - Article.CatalogGroupIDs is nil, because ARTICLE_TO_CATALOGGROUP_MAP
+//     follows the articles.
+//   - Malformed XML, a truncated file or an exceeded limit is reported when
+//     the Reader gets there, after handlers were called for the elements
+//     before it.
+//   - Inside an element decoded as a whole, only WithMaxElementBytes applies:
+//     neither WithMaxTokenBytes nor the nesting limit is checked there.
+func WithSinglePass() ReaderOption {
+	return func(r *Reader) {
+		r.singlePass = true
 	}
 }
 
@@ -214,70 +237,34 @@ func (r *Reader) Do(ctx context.Context, handler any) error {
 		h.Complete = f
 	}
 
-	var numArticles int
-	var numCatalogGroups int
-	var numClassifGroups int
+	// The rate limiter reports progress at most once a second.
 	var rl *rate.Limiter
-	groups := internal.NewGroupMap(r.maxGroupMapBytes)
-
-	// 1st pass
 	if r.progress != nil {
-		r.progress(1, 0)
-		// Specify a rate limiter to only report progress once a second
 		rl = rate.NewLimiter(rate.Every(1*time.Second), 1)
 	}
-	dec := internal.NewDecoder(r.r, r.charsetReader, r.maxTokenBytes, r.maxElementBytes)
-	var stop bool
-	for !stop {
-		t, err := dec.Token()
-		if err == io.EOF {
-			stop = true
-			break
-		}
+
+	// The 1st pass collects what the handlers need before the articles but the
+	// document stores behind them. A single pass goes without.
+	pass := 1
+	c := &counts{}
+	if !r.singlePass {
+		c, err = r.count(ctx, rl)
 		if err != nil {
 			return err
 		}
-		switch se := t.(type) {
-		case xml.StartElement:
-			switch se.Name.Local {
-			case "ARTICLE":
-				numArticles++
-			case "CATALOG_STRUCTURE":
-				numCatalogGroups++
-			case "CLASSIFICATION_GROUP":
-				numClassifGroups++
-			case "ARTICLE_TO_CATALOGGROUP_MAP":
-				var m ArticleToCatalogGroupMap
-				if err := dec.DecodeElement(&m, &se); err != nil {
-					return fmt.Errorf("bmecat/reader: unable to decode ARTICLE_TO_CATALOGGROUP_MAP around byte offset %d: %w", dec.InputOffset(), err)
-				}
-				if err := groups.Add(m.ArticleID, m.CatalogGroupID); err != nil {
-					return fmt.Errorf("bmecat/reader: unable to record ARTICLE_TO_CATALOGGROUP_MAP around byte offset %d: %w", dec.InputOffset(), err)
-				}
-			}
+		if _, err := r.r.Seek(0, io.SeekStart); err != nil {
+			return fmt.Errorf("bmecat/reader: unable to seek back to start: %w", err)
 		}
-		if r.progress != nil && rl.Allow() {
-			r.progress(1, dec.InputOffset())
-		}
-		select {
-		default:
-		case <-ctx.Done():
-			return ctx.Err()
-		}
+		pass = 2
 	}
 
-	// Seek back to start
-	if _, err := r.r.Seek(0, io.SeekStart); err != nil {
-		return fmt.Errorf("bmecat/reader: unable to seek back to start: %w", err)
-	}
-
-	// 2nd pass
+	// The last pass calls the handlers.
 	if r.progress != nil {
-		r.progress(2, 0)
+		r.progress(pass, 0)
 	}
 	var lastAID string
-	dec = internal.NewDecoder(r.r, r.charsetReader, r.maxTokenBytes, r.maxElementBytes)
-	stop = false
+	dec := internal.NewDecoder(r.r, r.charsetReader, r.maxTokenBytes, r.maxElementBytes)
+	var stop bool
 	for !stop {
 		t, err := dec.Token()
 		if err == io.EOF {
@@ -295,10 +282,10 @@ func (r *Reader) Do(ctx context.Context, handler any) error {
 				if err := dec.DecodeElement(&hdr, &se); err != nil {
 					return fmt.Errorf("bmecat/reader: unable to decode HEADER around byte offset %d: %w", dec.InputOffset(), err)
 				}
-				hdr.NumberOfArticles = numArticles
-				hdr.NumberOfCatalogGroups = numCatalogGroups
-				hdr.NumberOfClassificationGroups = numClassifGroups
-				hdr.NumberOfArticleToCatalogGroupMaps = groups.Len()
+				hdr.NumberOfArticles = c.articles
+				hdr.NumberOfCatalogGroups = c.catalogGroups
+				hdr.NumberOfClassificationGroups = c.classifGroups
+				hdr.NumberOfArticleToCatalogGroupMaps = c.groups.Len()
 				if h.Header != nil {
 					if err := h.Header.HandleHeader(&hdr); err != nil {
 						if err == io.EOF {
@@ -335,7 +322,7 @@ func (r *Reader) Do(ctx context.Context, handler any) error {
 				}
 				if h.Article != nil {
 					// Inject catalog group mappings
-					a.CatalogGroupIDs = groups.Groups(a.SupplierAID)
+					a.CatalogGroupIDs = c.groups.Groups(a.SupplierAID)
 					// Call handler
 					if err := h.Article.HandleArticle(&a); err != nil {
 						return fmt.Errorf("bmecat/reader: handler for ARTICLE %q returned an error around byte offset %d: %w", a.SupplierAID, dec.InputOffset(), err)
@@ -345,7 +332,7 @@ func (r *Reader) Do(ctx context.Context, handler any) error {
 			}
 		}
 		if r.progress != nil && rl.Allow() {
-			r.progress(2, dec.InputOffset())
+			r.progress(pass, dec.InputOffset())
 		}
 		select {
 		default:
@@ -359,4 +346,61 @@ func (r *Reader) Do(ctx context.Context, handler any) error {
 	}
 
 	return nil
+}
+
+// counts is what the 1st pass collects. The zero value has no groups.
+type counts struct {
+	articles      int
+	catalogGroups int
+	classifGroups int
+	groups        *internal.GroupMap
+}
+
+// count is the 1st pass: it reads the whole document without calling a
+// handler, except for progress.
+func (r *Reader) count(ctx context.Context, rl *rate.Limiter) (*counts, error) {
+	c := &counts{groups: internal.NewGroupMap(r.maxGroupMapBytes)}
+	if r.progress != nil {
+		r.progress(1, 0)
+	}
+	dec := internal.NewDecoder(r.r, r.charsetReader, r.maxTokenBytes, r.maxElementBytes)
+	var stop bool
+	for !stop {
+		t, err := dec.Token()
+		if err == io.EOF {
+			stop = true
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		switch se := t.(type) {
+		case xml.StartElement:
+			switch se.Name.Local {
+			case "ARTICLE":
+				c.articles++
+			case "CATALOG_STRUCTURE":
+				c.catalogGroups++
+			case "CLASSIFICATION_GROUP":
+				c.classifGroups++
+			case "ARTICLE_TO_CATALOGGROUP_MAP":
+				var m ArticleToCatalogGroupMap
+				if err := dec.DecodeElement(&m, &se); err != nil {
+					return nil, fmt.Errorf("bmecat/reader: unable to decode ARTICLE_TO_CATALOGGROUP_MAP around byte offset %d: %w", dec.InputOffset(), err)
+				}
+				if err := c.groups.Add(m.ArticleID, m.CatalogGroupID); err != nil {
+					return nil, fmt.Errorf("bmecat/reader: unable to record ARTICLE_TO_CATALOGGROUP_MAP around byte offset %d: %w", dec.InputOffset(), err)
+				}
+			}
+		}
+		if rl != nil && rl.Allow() {
+			r.progress(1, dec.InputOffset())
+		}
+		select {
+		default:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	return c, nil
 }

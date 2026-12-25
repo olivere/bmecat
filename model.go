@@ -208,6 +208,7 @@ type Product struct {
 	UDX []*UDXField
 
 	// CatalogGroupIDs lists the catalog group IDs this product is mapped to.
+	// The Reader leaves it nil with WithSinglePass.
 	CatalogGroupIDs []string
 }
 

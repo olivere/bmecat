@@ -73,8 +73,12 @@ func (m *GroupMap) Add(product, group string) error {
 	return nil
 }
 
-// Groups returns the groups of product in document order, or nil.
+// Groups returns the groups of product in document order, or nil. A nil
+// GroupMap has none.
 func (m *GroupMap) Groups(product string) []string {
+	if m == nil {
+		return nil
+	}
 	if p, ok := m.products[product]; ok {
 		return p.groups
 	}
@@ -83,6 +87,9 @@ func (m *GroupMap) Groups(product string) []string {
 
 // Len returns the number of products with at least one group.
 func (m *GroupMap) Len() int {
+	if m == nil {
+		return 0
+	}
 	return len(m.products)
 }
 

@@ -70,6 +70,12 @@ if err := r.Do(context.Background(), catalogPrinter{}); err != nil {
 }
 ```
 
+The reader reads the file twice, because BMEcat stores the product-to-group
+mappings behind the products. If you only need the products themselves, pass
+`WithSinglePass()` to `NewReader`. It takes about half the time, but
+`Product.CatalogGroupIDs` and the counts in `Header` stay empty, and malformed
+XML is reported only after the products before it were handled.
+
 ## Limits for untrusted input
 
 `encoding/xml` holds a whole XML token in memory, and the reader decodes each

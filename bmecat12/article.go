@@ -21,6 +21,7 @@ type Article struct {
 	References   []*ArticleReference    `xml:"ARTICLE_REFERENCE,omitempty"`
 
 	// CatalogGroupIDs is the list of CATALOG_STRUCTURE IDs gathered on the 1st pass of the parser.
+	// It is nil with WithSinglePass.
 	CatalogGroupIDs []string `xml:"-"`
 }
 
