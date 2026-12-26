@@ -73,29 +73,3 @@ func (m *MimeInfo) DataSheetSource() string { return m.sourceByPurpose(MimePurpo
 // LogoSource returns the URL of the logo.
 // If no logo is found, an empty string is returned.
 func (m *MimeInfo) LogoSource() string { return m.sourceByPurpose(MimePurposeLogo) }
-
-/*
-// IconSource returns the URL of the icon.
-// If no icon can be found, an empty string is returned.
-func (m *MimeInfo) IconSource() string {
-	for _, mime := range m.Mimes {
-		if mime.Purpose == MimePurposeIcon {
-			return mime.Source
-		}
-	}
-	return ""
-}
-*/
-
-/*
-// SafetyDataSheetSource returns the URL of the safety data sheet.
-// If no such sheet is found, an empty string is returned.
-func (m *MimeInfo) SafetyDataSheetSource() string {
-	for _, mime := range m.Mimes {
-		if mime.Purpose == MimePurposeSafetyDataSheet {
-			return mime.Source
-		}
-	}
-	return ""
-}
-*/

@@ -5,7 +5,6 @@ import (
 	"encoding/xml"
 	"fmt"
 	"io"
-	"sync/atomic"
 )
 
 type Transaction byte
@@ -174,10 +173,6 @@ func (w *Writer) Do(ctx context.Context, writer CatalogWriter) error {
 		return fmt.Errorf("bmecat/v12: unable to write ARTICLE: %w", err)
 	}
 
-	if writer.Transaction() != UpdatePrices {
-		// ARTICLE_TO_CATALOGGROUP_MAP
-	}
-
 	if err := w.enc.EncodeToken(w.txEndElement(writer)); err != nil {
 		return fmt.Errorf("bmecat/v12: unable to write closing %s: %w", tx, err)
 	}
@@ -201,11 +196,6 @@ func (w *Writer) writeLeadIn(writer CatalogWriter) error {
 		{Name: xml.Name{Local: "xmlns"}, Value: w.xmlNamespace(writer)},
 		{Name: xml.Name{Local: "version"}, Value: "1.2"},
 	}
-	/*
-		if language := writer.Language(); language != "" {
-			attr = append(attr, xml.Attr{Name: xml.Name{Local: "xml:lang"}, Value: language})
-		}
-	*/
 	t := xml.StartElement{
 		Name: xml.Name{Local: "BMECAT"},
 		Attr: attr,
@@ -224,7 +214,7 @@ func (w *Writer) writeArticles(ctx context.Context, writer CatalogWriter) error 
 	}
 
 	var stop bool
-	var written atomic.Uint32
+	var written int
 	for !stop {
 		select {
 		case a, ok := <-articlesCh:
@@ -235,9 +225,9 @@ func (w *Writer) writeArticles(ctx context.Context, writer CatalogWriter) error 
 			if err := w.writeArticle(a); err != nil {
 				return fmt.Errorf("unable to write SUPPLIER_AID %q: %w", a.SupplierAID, err)
 			}
-			current := written.Add(1)
+			written++
 			if w.progress != nil {
-				w.progress(int(current))
+				w.progress(written)
 			}
 		case err := <-errCh:
 			return err
