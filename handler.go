@@ -7,8 +7,9 @@ package bmecat
 
 // HeaderHandler is called when the Reader passed the BMEcat HEADER element.
 //
-// HandleHeader may return io.EOF to stop the Reader from continuing to read.
-// Any other error also stops the Reader and is returned from Reader.Do.
+// HandleHeader may return io.EOF to stop the Reader from continuing to read;
+// Reader.Do then returns nil. Any other error also stops the Reader and is
+// returned from Reader.Do.
 type HeaderHandler interface {
 	HandleHeader(*Header) error
 }
@@ -28,7 +29,9 @@ type ProductHandler interface {
 	HandleProduct(*Product) error
 }
 
-// CompletionHandler is called once when the Reader is done parsing.
+// CompletionHandler is called once when the Reader is done parsing, also when
+// HandleHeader stopped it with io.EOF. It is not called when Reader.Do returns
+// an error.
 type CompletionHandler interface {
 	HandleComplete()
 }

@@ -64,8 +64,8 @@ time, [Product.ValidPriceDetails] returns every match, and
 quantity.
 
 A caller that needs to gate on the document-level transaction — for example to
-reject incremental updates and only accept full catalogs — can detect it cheaply
-in phase 1, mirroring [Reader.DetectVersion]:
+reject incremental updates and only accept full catalogs — can detect it before
+the full read, mirroring [Reader.DetectVersion]:
 
 	switch tx, err := r.DetectTransaction(); {
 	case err != nil:
@@ -79,11 +79,16 @@ that read it as part of a full parse.
 
 The reader reads the file twice. The first pass counts the products and groups
 and collects the product-to-group mappings, which BMEcat stores behind the
-products, before any handler is called. It skips the content of the products and
-only checks that their tags match, so a file that is cut off is reported before
-any handler is called, while any other error inside a product is reported when
-the second pass gets there, after handlers were called for the products before
-it.
+products. The second pass decodes the elements and calls the handlers.
+
+The first pass skips the content of the products. It only checks that their tags
+match and that they keep to the limits on tokens, open elements and depth (see
+below), so these errors, and a file that is cut off, are reported before any
+handler is called. Any other error inside a product, such as an unknown entity,
+a number that does not parse or a product over the element limit, is reported
+when the second pass gets there, after handlers were called for the products
+before it. A caller that must not keep part of a catalog should therefore commit
+its work only once Do returned nil.
 
 The reader decodes any encoding the XML prolog declares by a label of the
 WHATWG Encoding Standard: UTF-8, the ISO-8859 family, Windows code pages, and

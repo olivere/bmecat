@@ -90,6 +90,8 @@ type Header struct {
 	Buyer         *Buyer
 	Supplier      *Supplier
 
+	// The counts cover the whole document: the Reader determines them before it
+	// calls any handler. The Writer ignores them.
 	NumberOfProducts             int
 	NumberOfCatalogGroups        int
 	NumberOfClassificationGroups int
@@ -208,6 +210,7 @@ type Product struct {
 	UDX []*UDXField
 
 	// CatalogGroupIDs lists the catalog group IDs this product is mapped to.
+	// The Reader sets it; the Writer does not emit it yet.
 	CatalogGroupIDs []string
 }
 

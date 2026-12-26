@@ -18,7 +18,7 @@ type v2005Adapter struct {
 	classifGroup ClassificationGroupHandler
 	complete     CompletionHandler
 
-	// transaction is the document-level transaction detected in phase 1; it is
+	// transaction is the document-level transaction Reader.Do detected; it is
 	// stamped onto the neutral Header, which the version-specific Header lacks.
 	transaction Transaction
 }
