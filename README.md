@@ -184,7 +184,7 @@ managed as Go tool dependencies, so no separate installation is needed.
 
 ```sh
 make build       # build the CLI
-make test        # run tests with the race detector
+make test        # run all tests, and all but the limit tests with the race detector
 make fmt         # format the code with gofumpt
 make lint        # check formatting, run go vet and staticcheck
 make vulncheck   # scan for known vulnerabilities

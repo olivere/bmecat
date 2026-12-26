@@ -125,6 +125,9 @@ var text = strings.Repeat("a", 4096)
 // fail with ErrLimitExceeded after reading about the limit, so the heap the
 // reader allocates in total stays far below the input size.
 func TestReadLimitsHugeInput(t *testing.T) {
+	if testing.Short() {
+		t.Skip("reads or allocates too much for the race detector")
+	}
 	const size = 1 << 30
 	tests := []struct {
 		name   string
@@ -253,6 +256,9 @@ func TestReadLimitsHugeInput(t *testing.T) {
 // that is 1 MiB over the default element limit. Each token is small, so only
 // the element limit can stop it.
 func TestReadLimitsManySmallChildren(t *testing.T) {
+	if testing.Short() {
+		t.Skip("reads or allocates too much for the race detector")
+	}
 	const size = bmecat.DefaultMaxElementBytes + 1<<20
 	tests := []struct {
 		name string
@@ -284,6 +290,9 @@ func TestReadLimitsManySmallChildren(t *testing.T) {
 // replace the defaults, and that a token or element at its limit still
 // parses, including through a charset decoder that reads ahead.
 func TestReadLimitsOptions(t *testing.T) {
+	if testing.Short() {
+		t.Skip("reads or allocates too much for the race detector")
+	}
 	const limit = 1 << 20
 	latin1Decl := `<?xml version="1.0" encoding="ISO-8859-1"?>`
 	description := doc2005(utf8Decl, "", "", "<DESCRIPTION_LONG>@@</DESCRIPTION_LONG>")
@@ -486,6 +495,9 @@ func liveHeap() uint64 {
 // ID stay within the budget. Every pair keeps its own group ID, so a long
 // group ID of many products exceeds it.
 func TestReadLimitsCatalogGroupMapLongIDs(t *testing.T) {
+	if testing.Short() {
+		t.Skip("reads or allocates too much for the race detector")
+	}
 	const (
 		budget   = 4 << 20
 		mappings = 16
