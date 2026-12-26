@@ -1,0 +1,14 @@
+# Sections for "Generate release notes" on GitHub's new-release page. A pull
+# request goes into the first section that lists one of its labels.
+changelog:
+  categories:
+    - title: Breaking changes
+      labels: [breaking]
+    - title: Features
+      labels: [enhancement]
+    - title: Fixes
+      labels: [bug]
+    - title: Maintenance
+      labels: [chore, dependencies, github_actions, health]
+    - title: Other changes
+      labels: ["*"]
