@@ -70,6 +70,14 @@ if err := r.Do(context.Background(), catalogPrinter{}); err != nil {
 }
 ```
 
+`NewReader` takes an `io.ReadSeeker` because the reader reads the file twice.
+The first pass counts the products and groups and collects the product-to-group
+mappings, which BMEcat stores behind the products. So the header already carries
+the counts, and each product its `CatalogGroupIDs`. The second pass calls your
+handlers. A file that is cut off or has mismatched tags fails before any handler
+is called, but other errors inside a product surface only when the second pass
+gets there. Commit an import only once `Do` returned nil.
+
 ## Limits for untrusted input
 
 `encoding/xml` holds a whole XML token in memory, and the reader decodes each

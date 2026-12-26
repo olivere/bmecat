@@ -211,7 +211,7 @@ func (r *Reader) DetectVersion() (Version, error) {
 // consuming the document for the caller: it seeks back to the start before
 // returning.
 //
-// It mirrors DetectVersion and is the cheap, phase-1 way to gate on the
+// It mirrors DetectVersion and is the cheap way to gate on the
 // transaction — for example to reject incremental updates (Transaction.IsUpdate)
 // up front, without the full parse that Do performs. The same value is also
 // surfaced on Header.Transaction during Do.
@@ -284,6 +284,11 @@ func versionFromNamespace(ns string) (Version, bool) {
 // HeaderHandler, CatalogGroupHandler, ClassificationGroupHandler,
 // ProductHandler and CompletionHandler. Do returns an error without reading
 // when the handler implements none of them.
+//
+// Do reads the file twice and calls the handlers in the second pass. When it
+// returns an error, handlers may already have been called for the elements
+// before the error; see the package documentation for which errors are
+// reported before any handler is called.
 func (r *Reader) Do(ctx context.Context, handler any) error {
 	if !isHandler(handler) {
 		return fmt.Errorf("bmecat: handler %T implements none of HeaderHandler, ProductHandler, CatalogGroupHandler, ClassificationGroupHandler or CompletionHandler", handler)

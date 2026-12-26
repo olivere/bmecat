@@ -34,10 +34,10 @@ const (
 	MaxDepth = 10000
 )
 
-// readAhead is added to every byte budget. It exceeds what encoding/xml's
-// bufio buffer, a charset decoder and its bufio buffer can hold ahead of the
-// token being decoded (4 KiB each), so a token or element at or below its
-// limit never trips it.
+// readAhead is added to every byte budget. It exceeds what the source, a charset
+// decoder and the source behind it can hold ahead of the token being decoded
+// (4 KiB per buffer), so a token or element at or below its limit never trips
+// it.
 const readAhead = 64 << 10
 
 // stackEntryBytes is the heap xml.Decoder takes for one entry of its element
@@ -61,7 +61,7 @@ type Decoder struct {
 	lr         *limitReader
 	maxToken   int64
 	maxElement int64
-	open       []int64 // bytes kept for each element Token opened
+	open       []int64 // bytes kept for each open element
 	openBytes  int64   // sum of open
 
 	src          *source

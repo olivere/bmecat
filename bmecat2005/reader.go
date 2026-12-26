@@ -17,9 +17,9 @@ type HeaderHandler interface {
 	// HandleHeader, when implemented by a handler, is called when the
 	// Reader passed the BMEcat HEADER element.
 	//
-	// HandleHeader may return io.EOF to stop the Reader from continueing
-	// to read. Any other error will also stop the Reader, and the error
-	// is passed to the caller of the Reader's Do method.
+	// HandleHeader may return io.EOF to stop the Reader from continuing
+	// to read; Do then returns nil. Any other error will also stop the
+	// Reader, and the error is passed to the caller of the Reader's Do method.
 	HandleHeader(*Header) error
 }
 
@@ -42,7 +42,8 @@ type ProductHandler interface {
 }
 
 // CompletionHandler, if implemented by a handler, is called once when
-// the Reader is done parsing the BMEcat document.
+// the Reader is done parsing the BMEcat document, also when HandleHeader
+// stopped it with io.EOF. It is not called when Do returns an error.
 type CompletionHandler interface {
 	HandleComplete()
 }
@@ -183,6 +184,10 @@ func WithMaxCatalogGroupMapBytes(n int64) ReaderOption {
 // The handler may implement any combination of HeaderHandler,
 // CatalogGroupHandler, ClassificationGroupHandler, ProductHandler and
 // CompletionHandler; only the implemented callbacks are invoked.
+//
+// Do reads the file twice: the first pass counts the elements and collects the
+// catalog group mappings, the second calls the handlers. When Do returns an
+// error, handlers may already have been called for the elements before it.
 func (r *Reader) Do(ctx context.Context, handler any) error {
 	_, err := r.r.Seek(0, io.SeekStart)
 	if err != nil {

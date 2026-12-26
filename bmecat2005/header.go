@@ -19,6 +19,9 @@ type Header struct {
 	Supplier      *Supplier              `xml:"SUPPLIER,omitempty"`
 	UDX           *UserDefinedExtensions `xml:"USER_DEFINED_EXTENSIONS,omitempty"`
 
+	// The Reader counts these in the whole document before it calls any
+	// handler. NumberOfProductToCatalogGroupMaps is the number of products mapped to at
+	// least one catalog group, not the number of mappings.
 	NumberOfProducts                  int `xml:"-"`
 	NumberOfCatalogGroups             int `xml:"-"`
 	NumberOfClassificationGroups      int `xml:"-"`
