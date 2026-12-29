@@ -222,6 +222,7 @@ func (r *Reader) Do(ctx context.Context, handler any) error {
 	var numClassifGroups int
 	var reported time.Time // when progress was last reported
 	groups := internal.NewGroupMap(r.maxGroupMapBytes)
+	removed := groups.NewSibling() // mappings with mode="delete"
 
 	// 1st pass
 	if r.progress != nil {
@@ -255,7 +256,11 @@ func (r *Reader) Do(ctx context.Context, handler any) error {
 				if err := dec.DecodeElement(&m, &se); err != nil {
 					return fmt.Errorf("bmecat/reader: unable to decode PRODUCT_TO_CATALOGGROUP_MAP around byte offset %d: %w", dec.InputOffset(), err)
 				}
-				if err := groups.Add(m.ProductID, m.CatalogGroupID); err != nil {
+				target := groups
+				if m.Mode == "delete" {
+					target = removed
+				}
+				if err := target.Add(m.ProductID, m.CatalogGroupID); err != nil {
 					return fmt.Errorf("bmecat/reader: unable to record PRODUCT_TO_CATALOGGROUP_MAP around byte offset %d: %w", dec.InputOffset(), err)
 				}
 			}
@@ -341,6 +346,7 @@ func (r *Reader) Do(ctx context.Context, handler any) error {
 				if h.Product != nil {
 					// Inject catalog group mappings
 					p.CatalogGroupIDs = groups.Groups(p.SupplierPID)
+					p.RemovedCatalogGroupIDs = removed.Groups(p.SupplierPID)
 					// Call handler
 					if err := h.Product.HandleProduct(&p); err != nil {
 						return fmt.Errorf("bmecat/reader: handler for PRODUCT %q returned an error around byte offset %d: %w", p.SupplierPID, dec.InputOffset(), err)

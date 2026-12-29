@@ -15,12 +15,14 @@ import (
 // carry the field.
 var roundTripLosses = map[bmecat.Version]map[string]string{
 	bmecat.Version12: {
-		"QuantityMax":     "BMEcat 1.2 has no QUANTITY_MAX",
-		"PIDs":            "BMEcat 1.2 has no typed INTERNATIONAL_PID; GTIN is written as EAN",
-		"CatalogGroupIDs": "the writer emits no ARTICLE_TO_CATALOGGROUP_MAP yet (#42)",
+		"QuantityMax":            "BMEcat 1.2 has no QUANTITY_MAX",
+		"PIDs":                   "BMEcat 1.2 has no typed INTERNATIONAL_PID; GTIN is written as EAN",
+		"CatalogGroupIDs":        "the writer emits no ARTICLE_TO_CATALOGGROUP_MAP yet (#42)",
+		"RemovedCatalogGroupIDs": "the writer emits no catalog group mappings yet (#42)",
 	},
 	bmecat.Version2005: {
-		"CatalogGroupIDs": "the writer emits no PRODUCT_TO_CATALOGGROUP_MAP yet (#42)",
+		"CatalogGroupIDs":        "the writer emits no PRODUCT_TO_CATALOGGROUP_MAP yet (#42)",
+		"RemovedCatalogGroupIDs": "the writer emits no catalog group mappings yet (#42)",
 	},
 }
 

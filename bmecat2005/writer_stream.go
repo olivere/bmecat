@@ -28,10 +28,8 @@ import "context"
 // such as rows.Err — stops the write and is reported by Writer.Do. A nil
 // product is skipped.
 //
-// Writer.Do does not cancel ctx itself, so if Do can return before the producer
-// is drained (an encoding error mid-stream), pass a cancelable context and
-// cancel it once Do returns; the pending yield then unblocks instead of leaking
-// the producer goroutine.
+// Writer.Do cancels ctx when it returns, so a pending yield unblocks even if
+// Do stops early, for example on an encoding error.
 func StreamProducts(ctx context.Context, produce func(yield func(*Product) error) error) (<-chan *Product, <-chan error) {
 	out := make(chan *Product)
 	errc := make(chan error, 1)

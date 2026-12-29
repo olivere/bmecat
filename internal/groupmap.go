@@ -24,7 +24,8 @@ const (
 type GroupMap struct {
 	products map[string]*productGroups
 	seen     map[groupPair]struct{}
-	n, max   int64
+	n        *int64 // estimated heap, shared with siblings
+	max      int64
 }
 
 // productGroups holds the groups of one product. The pair set refers to the
@@ -43,8 +44,16 @@ func NewGroupMap(max int64) *GroupMap {
 	return &GroupMap{
 		products: make(map[string]*productGroups),
 		seen:     make(map[groupPair]struct{}),
+		n:        new(int64),
 		max:      max,
 	}
+}
+
+// NewSibling returns an empty GroupMap that draws on the same budget as m.
+func (m *GroupMap) NewSibling() *GroupMap {
+	s := NewGroupMap(m.max)
+	s.n = m.n
+	return s
 }
 
 // Add records that product belongs to group. A pair recorded before is
@@ -60,10 +69,10 @@ func (m *GroupMap) Add(product, group string) error {
 	if !known {
 		cost += stringBytes(len(product)) + groupMapKeyBytes
 	}
-	if m.max >= 0 && m.n+cost > m.max {
+	if m.max >= 0 && *m.n+cost > m.max {
 		return fmt.Errorf("%w: the product-to-group mappings take more than %d bytes", ErrLimitExceeded, m.max)
 	}
-	m.n += cost
+	*m.n += cost
 	if !known {
 		p = &productGroups{}
 		m.products[product] = p

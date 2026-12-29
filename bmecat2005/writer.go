@@ -1,6 +1,7 @@
 package bmecat2005
 
 import (
+	"cmp"
 	"context"
 	"encoding/xml"
 	"fmt"
@@ -51,7 +52,6 @@ func (t Transaction) dtd() string {
 // pull-style producer and avoid hand-rolling the channel bookkeeping.
 type CatalogWriter interface {
 	Transaction() Transaction
-	Language() string
 	PreviousVersion() int
 	Header() *Header
 	ClassificationSystem() *ClassificationSystem
@@ -65,7 +65,7 @@ type Writer struct {
 	enc      *xml.Encoder
 
 	catalogGroupSystem *CatalogGroupSystem
-	catalogGroupMaps   []*ProductToCatalogGroupMap
+	catalogGroupMaps   func(yield func(*ProductToCatalogGroupMap) error) error
 
 	// indent setting for the writer.
 	indent string
@@ -92,18 +92,37 @@ func WithIndent(indent string) WriterOption {
 	}
 }
 
-// WithCatalogGroupSystem sets the catalog tree and its product mappings.
-// New catalogs include the tree before the products. New catalogs and
-// product updates include the mappings after the last product. Price
-// updates include neither. Pass nil for either part to omit it. For product
-// updates, set Mode to "new" or "delete" on each mapping.
-//
-// Supply mappings up front: the writer does not collect CatalogGroupIDs
-// from the product stream.
-func WithCatalogGroupSystem(system *CatalogGroupSystem, mappings []*ProductToCatalogGroupMap) WriterOption {
+// WithCatalogGroupSystem sets the catalog group tree. The Writer emits it
+// before the products of a new catalog and leaves it out of updates, which
+// cannot carry one. A nil or blank system is omitted.
+func WithCatalogGroupSystem(system *CatalogGroupSystem) WriterOption {
 	return func(w *Writer) {
 		w.catalogGroupSystem = system
-		w.catalogGroupMaps = mappings
+	}
+}
+
+// WithCatalogGroupMappings sets the producer of the product-to-group mappings.
+// They are part of a new catalog and of a product update; a price update has
+// none, and produce is not called for it.
+//
+// The Writer calls produce once, after the last product, and encodes each
+// mapping as it is yielded. So produce can stream the mappings from a
+// database, or yield what was collected while the products were written:
+//
+//	bmecat2005.WithCatalogGroupMappings(func(yield func(*bmecat2005.ProductToCatalogGroupMap) error) error {
+//		for rows.Next() {
+//			if err := yield(buildMapping(rows)); err != nil {
+//				return err // writing failed or ctx canceled; stop producing
+//			}
+//		}
+//		return rows.Err()
+//	})
+//
+// An error from produce stops the write and is returned by Writer.Do. A nil
+// mapping is skipped. See ProductToCatalogGroupMap.Mode for the modes allowed.
+func WithCatalogGroupMappings(produce func(yield func(*ProductToCatalogGroupMap) error) error) WriterOption {
+	return func(w *Writer) {
+		w.catalogGroupMaps = produce
 	}
 }
 
@@ -139,12 +158,17 @@ func (w *Writer) txEndElement(writer CatalogWriter) xml.EndElement {
 
 // Do writes the BMEcat file.
 //
-// You must pass a context, which can be canceled to stop writing.
+// You must pass a context, which can be canceled to stop writing. Do cancels
+// the context it passes to Products when it returns, so a producer that selects
+// on it is never left waiting.
 //
 // The products to write are streamed from the CatalogWriter's Products
 // method; once that channel is closed, Do writes the rest of the BMEcat
 // file and returns.
 func (w *Writer) Do(ctx context.Context, writer CatalogWriter) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
 	w.enc = xml.NewEncoder(w.w)
 	if w.indent != "" {
 		w.enc.Indent("", w.indent)
@@ -187,8 +211,8 @@ func (w *Writer) Do(ctx context.Context, writer CatalogWriter) error {
 		return fmt.Errorf("bmecat/2005: unable to write PRODUCT: %w", err)
 	}
 
-	if writer.Transaction() != UpdatePrices && len(w.catalogGroupMaps) > 0 {
-		if err := w.enc.Encode(w.catalogGroupMaps); err != nil {
+	if writer.Transaction() != UpdatePrices && w.catalogGroupMaps != nil {
+		if err := w.writeCatalogGroupMaps(ctx, writer.Transaction()); err != nil {
 			return fmt.Errorf("bmecat/2005: unable to write PRODUCT_TO_CATALOGGROUP_MAP: %w", err)
 		}
 	}
@@ -266,4 +290,27 @@ func (w *Writer) writeProduct(p *Product) error {
 		return err
 	}
 	return nil
+}
+
+// writeCatalogGroupMaps encodes the mappings the producer yields, each with
+// the mode attribute the transaction calls for.
+func (w *Writer) writeCatalogGroupMaps(ctx context.Context, tx Transaction) error {
+	return w.catalogGroupMaps(func(in *ProductToCatalogGroupMap) error {
+		if in == nil {
+			return nil
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		m := *in
+		switch {
+		case tx == UpdateProducts:
+			m.Mode = cmp.Or(m.Mode, "new")
+		case m.Mode == "delete":
+			return fmt.Errorf("product %q, group %q: a new catalog cannot delete a mapping", m.ProductID, m.CatalogGroupID)
+		default:
+			m.Mode = ""
+		}
+		return w.enc.Encode(&m)
+	})
 }

@@ -37,6 +37,9 @@ func TestReadRemovedCatalogGroups(t *testing.T) {
 			if got, want := c.products[0].CatalogGroupIDs, []string{"NEW"}; !slices.Equal(got, want) {
 				t.Errorf("CatalogGroupIDs = %q, want %q", got, want)
 			}
+			if got, want := c.products[0].RemovedCatalogGroupIDs, []string{"OLD"}; !slices.Equal(got, want) {
+				t.Errorf("RemovedCatalogGroupIDs = %q, want %q", got, want)
+			}
 		})
 	}
 }

@@ -25,6 +25,10 @@ type Product struct {
 
 	// CatalogGroupIDs is the list of CATALOG_STRUCTURE IDs gathered on the 1st pass of the parser.
 	CatalogGroupIDs []string `xml:"-"`
+
+	// RemovedCatalogGroupIDs is the list of CATALOG_STRUCTURE IDs a product update
+	// removes the product from (mappings with mode="delete"), gathered like CatalogGroupIDs.
+	RemovedCatalogGroupIDs []string `xml:"-"`
 }
 
 const (

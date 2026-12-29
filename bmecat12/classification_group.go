@@ -61,14 +61,47 @@ type ClassificationSystemLevelName struct {
 type ClassificationGroup struct {
 	XMLName xml.Name `xml:"CLASSIFICATION_GROUP"`
 
-	Type        string                       `xml:"type,attr,omitempty"`
-	Level       *int                         `xml:"level,attr,omitempty"`
-	ID          string                       `xml:"CLASSIFICATION_GROUP_ID"`
-	Name        string                       `xml:"CLASSIFICATION_GROUP_NAME"`
-	Description string                       `xml:"CLASSIFICATION_GROUP_DESCR,omitempty"`
-	Synonyms    []ClassificationGroupSynonym `xml:"CLASSIFICATION_GROUP_SYNONYMS,omitempty"`
+	Type        string                      `xml:"type,attr,omitempty"`
+	Level       *int                        `xml:"level,attr,omitempty"`
+	ID          string                      `xml:"CLASSIFICATION_GROUP_ID"`
+	Name        string                      `xml:"CLASSIFICATION_GROUP_NAME"`
+	Description string                      `xml:"CLASSIFICATION_GROUP_DESCR,omitempty"`
+	Synonyms    ClassificationGroupSynonyms `xml:"CLASSIFICATION_GROUP_SYNONYMS,omitempty"`
 	// CLASSIFICATION_GROUP_FEATURE_TEMPLATES
 	ParentID string `xml:"CLASSIFICATION_GROUP_PARENT_ID,omitempty"`
+}
+
+// ClassificationGroupSynonyms is the CLASSIFICATION_GROUP_SYNONYMS wrapper
+// around the SYNONYM list. The DTD allows one wrapper per group, so all entries
+// share it, and an empty list emits nothing.
+type ClassificationGroupSynonyms []ClassificationGroupSynonym
+
+func (s ClassificationGroupSynonyms) MarshalXML(e *xml.Encoder, start xml.StartElement) error {
+	if len(s) == 0 {
+		return nil
+	}
+	var w classificationGroupSynonyms
+	for _, synonym := range s {
+		w.Synonyms = append(w.Synonyms, synonym.Value)
+	}
+	return e.EncodeElement(w, start)
+}
+
+func (s *ClassificationGroupSynonyms) UnmarshalXML(d *xml.Decoder, start xml.StartElement) error {
+	var w classificationGroupSynonyms
+	if err := d.DecodeElement(&w, &start); err != nil {
+		return err
+	}
+	*s = nil
+	for _, value := range w.Synonyms {
+		*s = append(*s, ClassificationGroupSynonym{Value: value})
+	}
+	return nil
+}
+
+// classificationGroupSynonyms is the element as encoding/xml sees it.
+type classificationGroupSynonyms struct {
+	Synonyms []string `xml:"SYNONYM"`
 }
 
 type ClassificationGroupSynonym struct {

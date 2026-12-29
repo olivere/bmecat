@@ -3,6 +3,10 @@ package bmecat12_test
 import (
 	"bytes"
 	"context"
+	"encoding/xml"
+	"errors"
+	"io"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -10,14 +14,25 @@ import (
 	"github.com/olivere/bmecat/bmecat12"
 )
 
+// yieldMappings is a mapping producer over a fixed list.
+func yieldMappings(mappings ...*bmecat12.ArticleToCatalogGroupMap) func(func(*bmecat12.ArticleToCatalogGroupMap) error) error {
+	return func(yield func(*bmecat12.ArticleToCatalogGroupMap) error) error {
+		for _, m := range mappings {
+			if err := yield(m); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+}
+
 func TestWriteCatalogGroupSystem(t *testing.T) {
-	root, parent := "1", "0"
 	system := &bmecat12.CatalogGroupSystem{
 		ID:   "tree",
 		Name: "Browse",
 		Groups: []*bmecat12.CatalogGroup{
-			{Type: "root", ID: root, Name: "All", ParentID: &parent},
-			{Type: "leaf", ID: "2", Name: "Tools & supplies", ParentID: &root},
+			{Type: "root", ID: "1", Name: "All"},
+			{Type: "leaf", ID: "2", Name: "Tools & supplies", ParentID: new("1")},
 		},
 		Description: "Browse",
 	}
@@ -34,9 +49,9 @@ func TestWriteCatalogGroupSystem(t *testing.T) {
 		{bmecat12.UpdatePrices, system, 0, "", nil},
 	} {
 		t.Run(tc.tx.String(), func(t *testing.T) {
-			mappings := []*bmecat12.ArticleToCatalogGroupMap{{Mode: tc.mode, ArticleID: "A&B", CatalogGroupID: "2"}}
+			mapping := &bmecat12.ArticleToCatalogGroupMap{Mode: tc.mode, ArticleID: "A&B", CatalogGroupID: "2"}
 			var buf bytes.Buffer
-			w := bmecat12.NewWriter(&buf, bmecat12.WithCatalogGroupSystem(tc.system, mappings))
+			w := bmecat12.NewWriter(&buf, bmecat12.WithCatalogGroupSystem(tc.system), bmecat12.WithCatalogGroupMappings(yieldMappings(mapping)))
 			src := catalogWriter{tx: tc.tx, articles: []*bmecat12.Article{{SupplierAID: "A&B"}, {SupplierAID: "B"}}}
 			if err := w.Do(context.Background(), src); err != nil {
 				t.Fatal(err)
@@ -78,12 +93,117 @@ func TestWriteCatalogGroupSystem(t *testing.T) {
 func TestWriteCatalogGroupRemoval(t *testing.T) {
 	var buf bytes.Buffer
 	remove := &bmecat12.ArticleToCatalogGroupMap{Mode: "delete", ArticleID: "A", CatalogGroupID: "2"}
-	w := bmecat12.NewWriter(&buf, bmecat12.WithCatalogGroupSystem(nil, []*bmecat12.ArticleToCatalogGroupMap{remove}))
+	w := bmecat12.NewWriter(&buf, bmecat12.WithCatalogGroupMappings(yieldMappings(remove)))
 	src := catalogWriter{tx: bmecat12.UpdateProducts, articles: []*bmecat12.Article{{Mode: "update", SupplierAID: "A"}}}
 	if err := w.Do(context.Background(), src); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(buf.String(), `<ARTICLE_TO_CATALOGGROUP_MAP mode="delete">`) {
 		t.Fatalf("missing removal: %s", buf.String())
+	}
+}
+
+func TestWriteCatalogGroupMappingModes(t *testing.T) {
+	for _, tc := range []struct {
+		tx      bmecat12.Transaction
+		mode    string
+		want    string // the start tag
+		wantErr bool
+	}{
+		{tx: bmecat12.NewCatalog, want: "<ARTICLE_TO_CATALOGGROUP_MAP>"},
+		{tx: bmecat12.NewCatalog, mode: "new", want: "<ARTICLE_TO_CATALOGGROUP_MAP>"},
+		{tx: bmecat12.NewCatalog, mode: "delete", wantErr: true},
+		{tx: bmecat12.UpdateProducts, want: `<ARTICLE_TO_CATALOGGROUP_MAP mode="new">`},
+		{tx: bmecat12.UpdateProducts, mode: "delete", want: `<ARTICLE_TO_CATALOGGROUP_MAP mode="delete">`},
+	} {
+		t.Run(tc.tx.String()+"/"+tc.mode, func(t *testing.T) {
+			m := &bmecat12.ArticleToCatalogGroupMap{Mode: tc.mode, ArticleID: "A", CatalogGroupID: "2"}
+			var buf bytes.Buffer
+			w := bmecat12.NewWriter(&buf, bmecat12.WithCatalogGroupMappings(yieldMappings(nil, m)))
+			err := w.Do(context.Background(), catalogWriter{tx: tc.tx, articles: []*bmecat12.Article{{SupplierAID: "A"}}})
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("err = %v, want error: %t", err, tc.wantErr)
+			}
+			if !strings.Contains(buf.String(), tc.want) {
+				t.Errorf("missing %s in\n%s", tc.want, buf.String())
+			}
+			if m.Mode != tc.mode {
+				t.Errorf("Do changed the caller's mode to %q", m.Mode)
+			}
+		})
+	}
+}
+
+// TestWriteCatalogGroupMappingsProducer checks that the producer runs once,
+// after the last article, that its error reaches the caller, and that a price
+// update does not call it.
+func TestWriteCatalogGroupMappingsProducer(t *testing.T) {
+	boom := errors.New("boom")
+	for _, tc := range []struct {
+		tx        bmecat12.Transaction
+		err       error
+		wantCalls int
+	}{
+		{tx: bmecat12.NewCatalog, wantCalls: 1},
+		{tx: bmecat12.UpdateProducts, err: boom, wantCalls: 1},
+		{tx: bmecat12.UpdatePrices, wantCalls: 0},
+	} {
+		t.Run(tc.tx.String(), func(t *testing.T) {
+			var written, calls int
+			w := bmecat12.NewWriter(
+				io.Discard,
+				bmecat12.WithProgress(func(n int) { written = n }),
+				bmecat12.WithCatalogGroupMappings(func(func(*bmecat12.ArticleToCatalogGroupMap) error) error {
+					calls++
+					if written != 2 {
+						t.Errorf("producer called after %d of 2 articles", written)
+					}
+					return tc.err
+				}),
+			)
+			err := w.Do(context.Background(), catalogWriter{tx: tc.tx, articles: []*bmecat12.Article{{SupplierAID: "A"}, {SupplierAID: "B"}}})
+			if !errors.Is(err, tc.err) {
+				t.Errorf("err = %v, want %v", err, tc.err)
+			}
+			if calls != tc.wantCalls {
+				t.Errorf("producer called %d times, want %d", calls, tc.wantCalls)
+			}
+		})
+	}
+}
+
+// TestCatalogGroupElements pins the element order the DTD prescribes.
+func TestCatalogGroupElements(t *testing.T) {
+	group := &bmecat12.CatalogGroup{
+		Type: "root", ID: "1", Name: "All", Order: 3,
+		MimeInfo: &bmecat12.MimeInfo{Mimes: []*bmecat12.Mime{{Source: "a.jpg"}}},
+		UDX:      &bmecat12.UserDefinedExtensions{Fields: bmecat12.UserDefinedExtensionFields{{Name: "A", Value: "b"}}},
+		Keywords: []string{"k"},
+	}
+	mapping := &bmecat12.ArticleToCatalogGroupMap{ArticleID: "A", CatalogGroupID: "1", Order: 4}
+	for _, tc := range []struct {
+		in   any
+		want string
+	}{
+		{group, `<CATALOG_STRUCTURE type="root"><GROUP_ID>1</GROUP_ID><GROUP_NAME>All</GROUP_NAME><PARENT_ID>0</PARENT_ID>` +
+			`<GROUP_ORDER>3</GROUP_ORDER><MIME_INFO><MIME><MIME_SOURCE>a.jpg</MIME_SOURCE></MIME></MIME_INFO>` +
+			`<USER_DEFINED_EXTENSIONS><UDX.A>b</UDX.A></USER_DEFINED_EXTENSIONS><KEYWORD>k</KEYWORD></CATALOG_STRUCTURE>`},
+		{mapping, "<ARTICLE_TO_CATALOGGROUP_MAP><ART_ID>A</ART_ID><CATALOG_GROUP_ID>1</CATALOG_GROUP_ID>" +
+			"<ARTICLE_TO_CATALOGGROUP_MAP_ORDER>4</ARTICLE_TO_CATALOGGROUP_MAP_ORDER></ARTICLE_TO_CATALOGGROUP_MAP>"},
+	} {
+		got, err := xml.Marshal(tc.in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != tc.want {
+			t.Errorf("got  %s\nwant %s", got, tc.want)
+		}
+		back := reflect.New(reflect.TypeOf(tc.in).Elem()).Interface()
+		if err := xml.Unmarshal(got, back); err != nil {
+			t.Fatal(err)
+		}
+		if again, err := xml.Marshal(back); err != nil || string(again) != tc.want {
+			t.Errorf("read back and written again: %s, %v", again, err)
+		}
 	}
 }

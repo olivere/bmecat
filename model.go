@@ -212,6 +212,10 @@ type Product struct {
 	// CatalogGroupIDs lists the catalog group IDs this product is mapped to.
 	// The Reader sets it; the Writer does not emit it yet.
 	CatalogGroupIDs []string
+	// RemovedCatalogGroupIDs lists the catalog group IDs an UpdateProducts
+	// transaction removes this product from: its mappings with mode="delete".
+	// The Reader sets it; the Writer does not emit it yet.
+	RemovedCatalogGroupIDs []string
 }
 
 // TypedValue is the version-neutral view of an element that carries a type
@@ -321,8 +325,9 @@ type CatalogGroup struct {
 	// in 2005.
 	Name        LocalizedStrings
 	Description LocalizedStrings
-	ParentID    *string
-	Order       int
+	// ParentID is PARENT_ID: nil or "0" for a root group.
+	ParentID *string
+	Order    int
 }
 
 func (cg *CatalogGroup) IsRoot() bool { return cg.Type == "root" }

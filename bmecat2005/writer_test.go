@@ -90,10 +90,6 @@ func (w catalogWriter) Transaction() bmecat2005.Transaction {
 	return w.tx
 }
 
-func (w catalogWriter) Language() string {
-	return w.language
-}
-
 func (w catalogWriter) PreviousVersion() int {
 	return w.prevVersion
 }

@@ -132,9 +132,10 @@ func convertV12Product(a *bmecat12.Article) *Product {
 		return nil
 	}
 	out := &Product{
-		ID:              a.SupplierAID,
-		Mode:            a.Mode,
-		CatalogGroupIDs: a.CatalogGroupIDs,
+		ID:                     a.SupplierAID,
+		Mode:                   a.Mode,
+		CatalogGroupIDs:        a.CatalogGroupIDs,
+		RemovedCatalogGroupIDs: a.RemovedCatalogGroupIDs,
 	}
 	if d := a.Details; d != nil {
 		out.GTIN = d.EAN

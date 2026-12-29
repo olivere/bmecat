@@ -40,8 +40,8 @@ func TestGroupMapBudget(t *testing.T) {
 	if !errors.Is(err, ErrLimitExceeded) {
 		t.Fatalf("want ErrLimitExceeded, have %v after %d pairs", err, added)
 	}
-	if m.n > max {
-		t.Errorf("want at most %d bytes charged, have %d", max, m.n)
+	if *m.n > max {
+		t.Errorf("want at most %d bytes charged, have %d", max, *m.n)
 	}
 	// A pair recorded before costs nothing, even past the budget.
 	if err := m.Add("p", "aa"); err != nil {
@@ -85,12 +85,12 @@ func TestGroupMapEstimate(t *testing.T) {
 			}
 			live := int64(liveHeap()) - int64(before)
 			runtime.KeepAlive(m)
-			t.Logf("charged %d KiB, live heap %d KiB", m.n>>10, live>>10)
-			if live > m.n {
-				t.Errorf("want live heap at most the %d KiB charged, have %d KiB", m.n>>10, live>>10)
+			t.Logf("charged %d KiB, live heap %d KiB", *m.n>>10, live>>10)
+			if live > *m.n {
+				t.Errorf("want live heap at most the %d KiB charged, have %d KiB", *m.n>>10, live>>10)
 			}
-			if live < m.n/3 {
-				t.Errorf("want live heap at least a third of the %d KiB charged, have %d KiB", m.n>>10, live>>10)
+			if live < *m.n/3 {
+				t.Errorf("want live heap at least a third of the %d KiB charged, have %d KiB", *m.n>>10, live>>10)
 			}
 		})
 	}
@@ -124,5 +124,24 @@ func TestStringBytes(t *testing.T) {
 		if have := stringBytes(tt.n); have != tt.want {
 			t.Errorf("stringBytes(%d): want %d, have %d", tt.n, tt.want, have)
 		}
+	}
+}
+
+// TestGroupMapSiblingSharesBudget fills two siblings that each fit the budget
+// alone but not together.
+func TestGroupMapSiblingSharesBudget(t *testing.T) {
+	m := NewGroupMap(400)
+	s := m.NewSibling()
+	if err := m.Add("A", "1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Add("A", "2"); !errors.Is(err, ErrLimitExceeded) {
+		t.Errorf("err = %v, want ErrLimitExceeded", err)
+	}
+	if err := m.NewSibling().Add("A", "2"); err == nil {
+		t.Error("a later sibling got its own budget")
+	}
+	if got := s.Len(); got != 0 {
+		t.Errorf("Len() = %d, want 0", got)
 	}
 }

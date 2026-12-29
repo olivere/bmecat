@@ -32,11 +32,24 @@ type CatalogGroup struct {
 	ID          string           `xml:"GROUP_ID"`
 	Name        LocalizedStrings `xml:"GROUP_NAME"`
 	Description LocalizedStrings `xml:"GROUP_DESCRIPTION,omitempty"`
-	ParentID    *string          `xml:"PARENT_ID,omitempty"`
-	Order       int              `xml:"GROUP_ORDER,omitempty"`
-	// MIME_INFO
-	// USER_DEFINED_EXTENSIONS
-	Keywords LocalizedStrings `xml:"KEYWORD,omitempty"`
+	// ParentID is nil or "0" for a root group. PARENT_ID is mandatory, so a nil
+	// ParentID is written as "0".
+	ParentID *string                `xml:"PARENT_ID"`
+	Order    int                    `xml:"GROUP_ORDER,omitempty"`
+	MimeInfo *MimeInfo              `xml:"MIME_INFO,omitempty"`
+	UDX      *UserDefinedExtensions `xml:"USER_DEFINED_EXTENSIONS,omitempty"`
+	Keywords LocalizedStrings       `xml:"KEYWORD,omitempty"`
+}
+
+// MarshalXML writes the group with PARENT_ID 0 when it has no parent.
+func (cg *CatalogGroup) MarshalXML(e *xml.Encoder, start xml.StartElement) error {
+	type plain CatalogGroup // drops this method
+	out := plain(*cg)
+	if out.ParentID == nil {
+		out.ParentID = new("0")
+	}
+	start.Name.Local = "CATALOG_STRUCTURE"
+	return e.EncodeElement(out, start)
 }
 
 func (cg *CatalogGroup) IsRoot() bool {
@@ -57,9 +70,15 @@ func (cg *CatalogGroup) IsLeaf() bool {
 type ProductToCatalogGroupMap struct {
 	XMLName xml.Name `xml:"PRODUCT_TO_CATALOGGROUP_MAP"`
 
-	// Mode must be "new" or "delete" for product updates. Omit it for a new catalog.
+	// Mode is "new" or "delete" in a product update, where the Writer defaults it
+	// to "new". A new catalog only adds mappings: the Writer omits the mode
+	// there and rejects "delete".
 	Mode string `xml:"mode,attr,omitempty"`
 
-	ProductID      string `xml:"PROD_ID"`
+	ProductID string `xml:"PROD_ID"`
+	// SupplierIDRef refers to the supplier of the product.
+	SupplierIDRef  *IDRef `xml:"SUPPLIER_IDREF,omitempty"`
 	CatalogGroupID string `xml:"CATALOG_GROUP_ID"`
+	// Order is the position of the product within the group.
+	Order int `xml:"PRODUCT_TO_CATALOGGROUP_MAP_ORDER,omitempty"`
 }

@@ -133,9 +133,10 @@ func convertV2005Product(p *bmecat2005.Product) *Product {
 		return nil
 	}
 	out := &Product{
-		ID:              p.SupplierPID,
-		Mode:            p.Mode,
-		CatalogGroupIDs: p.CatalogGroupIDs,
+		ID:                     p.SupplierPID,
+		Mode:                   p.Mode,
+		CatalogGroupIDs:        p.CatalogGroupIDs,
+		RemovedCatalogGroupIDs: p.RemovedCatalogGroupIDs,
 	}
 	if d := p.Details; d != nil {
 		out.GTIN = gtinFromV2005(d)
