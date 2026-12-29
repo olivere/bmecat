@@ -26,6 +26,9 @@ import (
 //   - select on ctx.Done() while sending, so a canceled context (Writer cancels
 //     it when Do returns) unblocks the producer instead of leaking it.
 //
+// The implementation may also close the error channel. That alone does not end
+// the write; only closing the products channel does.
+//
 // Sending more than one error, or sending the error only after closing the
 // products channel, is a contract violation and may cause the error to be lost.
 //
