@@ -29,6 +29,25 @@ func TestGroupMap(t *testing.T) {
 	}
 }
 
+// TestGroupMapManyGroups checks the order and the duplicates of a product around
+// the number of groups where it gets a set.
+func TestGroupMapManyGroups(t *testing.T) {
+	m := NewGroupMap(-1)
+	var want []string
+	for i := range 3 * maxScan {
+		group := fmt.Sprintf("g%d", i)
+		want = append(want, group)
+		for _, g := range []string{group, "g0", group} {
+			if err := m.Add("p", g); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if have := m.Groups("p"); !slices.Equal(want, have) {
+			t.Fatalf("want %v, have %v", want, have)
+		}
+	}
+}
+
 func TestGroupMapBudget(t *testing.T) {
 	const max = 1 << 10
 	m := NewGroupMap(max)
@@ -70,6 +89,8 @@ func TestGroupMapEstimate(t *testing.T) {
 		{name: "1 group per product, 10-byte IDs", products: 250_000, groups: 1, productID: "P%09d", group: "G%05d"},
 		{name: "4 groups per product, 10-byte IDs", products: 250_000, groups: 4, productID: "P%09d", group: "G%05d"},
 		{name: "16 groups per product, 10-byte IDs", products: 62_500, groups: 16, productID: "P%09d", group: "G%05d"},
+		{name: "17 groups per product, 10-byte IDs", products: 62_500, groups: 17, productID: "P%09d", group: "G%05d"},
+		{name: "1 product, many groups", products: 1, groups: 250_000, productID: "P%09d", group: "G%09d"},
 		{name: "4 groups per product, 40-byte IDs", products: 125_000, groups: 4, productID: "%040d", group: "%040d"},
 	}
 	for _, tt := range tests {
@@ -130,7 +151,7 @@ func TestStringBytes(t *testing.T) {
 // TestGroupMapSiblingSharesBudget fills two siblings that each fit the budget
 // alone but not together.
 func TestGroupMapSiblingSharesBudget(t *testing.T) {
-	m := NewGroupMap(400)
+	m := NewGroupMap(300)
 	s := m.NewSibling()
 	if err := m.Add("A", "1"); err != nil {
 		t.Fatal(err)
