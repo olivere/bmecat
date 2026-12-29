@@ -39,6 +39,10 @@ type ClassificationGroupHandler interface {
 }
 
 // ProductHandler is called for each product (ARTICLE in 1.2, PRODUCT in 2005).
+//
+// When the handler implements neither ProductHandler nor
+// CatalogGroupMappingHandler, the Reader skips the content of the products,
+// which is much faster, and does not report invalid values in it.
 type ProductHandler interface {
 	HandleProduct(*Product) error
 }

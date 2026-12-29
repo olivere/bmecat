@@ -95,6 +95,11 @@ when the second pass gets there, after handlers were called for the products
 before it. A caller that must not keep part of a catalog should therefore commit
 its work only once Do returned nil.
 
+For a handler that is neither a [ProductHandler] nor a
+[CatalogGroupMappingHandler], the second pass skips the content of the products
+as well. Reading only the header and the groups is much faster that way, but
+the errors that the first pass does not find in a product are not reported.
+
 The reader decodes any encoding the XML prolog declares by a label of the
 WHATWG Encoding Standard: UTF-8, the ISO-8859 family, Windows code pages, and
 CJK encodings such as GBK, GB18030, Big5, Shift-JIS and EUC-KR. Following that

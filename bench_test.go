@@ -124,6 +124,26 @@ func benchmarkWrite(b *testing.B, version bmecat.Version) {
 func BenchmarkWrite12(b *testing.B)   { benchmarkWrite(b, bmecat.Version12) }
 func BenchmarkWrite2005(b *testing.B) { benchmarkWrite(b, bmecat.Version2005) }
 
+// headerOnlyHandler reads a catalog without its products.
+type headerOnlyHandler struct{}
+
+func (headerOnlyHandler) HandleHeader(*bmecat.Header) error { return nil }
+
+func BenchmarkReadWithoutProducts(b *testing.B) {
+	var buf bytes.Buffer
+	cw := &sliceCatalogWriter{header: benchHeader(), products: benchProducts(benchProductCount)}
+	if err := bmecat.NewWriter(&buf).Do(context.Background(), cw); err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	b.SetBytes(int64(buf.Len()))
+	for b.Loop() {
+		if err := bmecat.NewReader(bytes.NewReader(buf.Bytes())).Do(context.Background(), headerOnlyHandler{}); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
 func benchmarkRead(b *testing.B, version bmecat.Version) {
 	var buf bytes.Buffer
 	cw := &sliceCatalogWriter{header: benchHeader(), products: benchProducts(benchProductCount)}
