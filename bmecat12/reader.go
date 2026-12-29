@@ -29,10 +29,26 @@ type CatalogGroupHandler interface {
 	HandleCatalogGroup(*CatalogGroup) error
 }
 
+// CatalogGroupSystemHandler, if implemented by a handler, is called when the
+// Reader reaches a CATALOG_GROUP_SYSTEM, before the HandleCatalogGroup calls
+// for its groups. The system has its ID, name and description, but Groups is
+// nil.
+type CatalogGroupSystemHandler interface {
+	HandleCatalogGroupSystem(*CatalogGroupSystem) error
+}
+
 // ClassificationGroupHandler, if implemented by a handler, is called whenever
 // the Reader passed a CLASSIFICATION_GROUP element with a category.
 type ClassificationGroupHandler interface {
 	HandleClassificationGroup(*ClassificationGroup) error
+}
+
+// ClassificationSystemHandler, if implemented by a handler, is called when the
+// Reader reaches a CLASSIFICATION_SYSTEM, before the HandleClassificationGroup
+// calls for its groups. The system has all its fields except Groups, which is
+// nil.
+type ClassificationSystemHandler interface {
+	HandleClassificationSystem(*ClassificationSystem) error
 }
 
 // ArticleHandler, if implemented by a handler, is called whenever
@@ -182,8 +198,9 @@ func WithMaxCatalogGroupMapBytes(n int64) ReaderOption {
 // WithMaxCatalogGroupMapBytes) or elements nest more than 10,000 levels deep.
 //
 // The handler may implement any combination of HeaderHandler,
-// CatalogGroupHandler, ClassificationGroupHandler, ArticleHandler and
-// CompletionHandler; only the implemented callbacks are invoked.
+// CatalogGroupSystemHandler, CatalogGroupHandler, ClassificationSystemHandler,
+// ClassificationGroupHandler, ArticleHandler and CompletionHandler; only the
+// implemented callbacks are invoked.
 //
 // Do reads the file twice: the first pass counts the elements and collects the
 // catalog group mappings, the second calls the handlers. When Do returns an
@@ -195,14 +212,22 @@ func (r *Reader) Do(ctx context.Context, handler any) error {
 	}
 
 	var h struct {
-		Header       HeaderHandler
-		CatalogGroup CatalogGroupHandler
-		ClassifGroup ClassificationGroupHandler
-		Article      ArticleHandler
-		Complete     CompletionHandler
+		Header        HeaderHandler
+		CatalogSystem CatalogGroupSystemHandler
+		CatalogGroup  CatalogGroupHandler
+		ClassifSystem ClassificationSystemHandler
+		ClassifGroup  ClassificationGroupHandler
+		Article       ArticleHandler
+		Complete      CompletionHandler
 	}
 	if f, ok := handler.(HeaderHandler); ok {
 		h.Header = f
+	}
+	if f, ok := handler.(CatalogGroupSystemHandler); ok {
+		h.CatalogSystem = f
+	}
+	if f, ok := handler.(ClassificationSystemHandler); ok {
+		h.ClassifSystem = f
 	}
 	if f, ok := handler.(CatalogGroupHandler); ok {
 		h.CatalogGroup = f
@@ -229,8 +254,16 @@ func (r *Reader) Do(ctx context.Context, handler any) error {
 		r.progress(1, 0)
 	}
 	dec := internal.NewDecoder(r.r, r.charsetReader, r.maxTokenBytes, r.maxElementBytes)
+	systems := systemCollector{dec: dec, max: r.maxElementBytes}
+	if h.CatalogSystem != nil {
+		systems.catalog = make(map[int64]*CatalogGroupSystem)
+	}
+	if h.ClassifSystem != nil {
+		systems.classif = make(map[int64]*ClassificationSystem)
+	}
 	var stop bool
 	for !stop {
+		offset := dec.InputOffset()
 		t, err := dec.Token()
 		if err == io.EOF {
 			stop = true
@@ -240,7 +273,12 @@ func (r *Reader) Do(ctx context.Context, handler any) error {
 			return err
 		}
 		switch se := t.(type) {
+		case xml.EndElement:
+			systems.end()
 		case xml.StartElement:
+			if err := systems.start(&se, offset); err != nil {
+				return err
+			}
 			switch se.Name.Local {
 			case "ARTICLE":
 				numArticles++
@@ -316,6 +354,18 @@ func (r *Reader) Do(ctx context.Context, handler any) error {
 							break
 						}
 						return fmt.Errorf("bmecat/reader: handler for HEADER returned an error around byte offset %d: %w", dec.InputOffset(), err)
+					}
+				}
+			case "CATALOG_GROUP_SYSTEM":
+				if cs := systems.catalog[dec.InputOffset()]; cs != nil {
+					if err := h.CatalogSystem.HandleCatalogGroupSystem(cs); err != nil {
+						return fmt.Errorf("bmecat/reader: handler for CATALOG_GROUP_SYSTEM %q returned an error around byte offset %d: %w", cs.ID, dec.InputOffset(), err)
+					}
+				}
+			case "CLASSIFICATION_SYSTEM":
+				if cs := systems.classif[dec.InputOffset()]; cs != nil {
+					if err := h.ClassifSystem.HandleClassificationSystem(cs); err != nil {
+						return fmt.Errorf("bmecat/reader: handler for CLASSIFICATION_SYSTEM %q returned an error around byte offset %d: %w", cs.Name, dec.InputOffset(), err)
 					}
 				}
 			case "CATALOG_STRUCTURE":

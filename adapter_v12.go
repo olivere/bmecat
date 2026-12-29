@@ -42,6 +42,58 @@ func newV12Adapter(handler any, transaction Transaction) *v12Adapter {
 	return a
 }
 
+// v12SystemAdapter adds the callbacks for the group systems. It is separate
+// from v12Adapter because the Reader only collects the systems, and fails on
+// what is wrong with them, for a handler that has these callbacks.
+type v12SystemAdapter struct {
+	*v12Adapter
+
+	catalogSystem CatalogGroupSystemHandler
+	classifSystem ClassificationSystemHandler
+}
+
+// newV12Handler returns the handler that passes everything on to handler.
+func newV12Handler(handler any, transaction Transaction) any {
+	a := newV12Adapter(handler, transaction)
+	catalogSystem, _ := handler.(CatalogGroupSystemHandler)
+	classifSystem, _ := handler.(ClassificationSystemHandler)
+	if catalogSystem == nil && classifSystem == nil {
+		return a
+	}
+	return &v12SystemAdapter{v12Adapter: a, catalogSystem: catalogSystem, classifSystem: classifSystem}
+}
+
+func (a *v12SystemAdapter) HandleCatalogGroupSystem(cs *bmecat12.CatalogGroupSystem) error {
+	if a.catalogSystem == nil {
+		return nil
+	}
+	return a.catalogSystem.HandleCatalogGroupSystem(&CatalogGroupSystem{
+		ID:          cs.ID,
+		Name:        localizedFromV12(cs.Name),
+		Description: localizedFromV12(cs.Description),
+	})
+}
+
+func (a *v12SystemAdapter) HandleClassificationSystem(cs *bmecat12.ClassificationSystem) error {
+	if a.classifSystem == nil {
+		return nil
+	}
+	out := &ClassificationSystem{
+		Name:        cs.Name,
+		FullName:    localizedFromV12(cs.FullName),
+		Version:     cs.Version,
+		Description: localizedFromV12(cs.Description),
+		Levels:      cs.Levels,
+	}
+	for _, ln := range cs.LevelNames {
+		out.LevelNames = append(out.LevelNames, &ClassificationSystemLevelName{
+			Level: ln.Level,
+			Name:  ln.Value,
+		})
+	}
+	return a.classifSystem.HandleClassificationSystem(out)
+}
+
 func (a *v12Adapter) HandleHeader(h *bmecat12.Header) error {
 	if a.header == nil {
 		return nil

@@ -43,6 +43,59 @@ func newV2005Adapter(handler any, transaction Transaction) *v2005Adapter {
 	return a
 }
 
+// v2005SystemAdapter adds the callbacks for the group systems. It is separate
+// from v2005Adapter because the Reader only collects the systems, and fails on
+// what is wrong with them, for a handler that has these callbacks.
+type v2005SystemAdapter struct {
+	*v2005Adapter
+
+	catalogSystem CatalogGroupSystemHandler
+	classifSystem ClassificationSystemHandler
+}
+
+// newV2005Handler returns the handler that passes everything on to handler.
+func newV2005Handler(handler any, transaction Transaction) any {
+	a := newV2005Adapter(handler, transaction)
+	catalogSystem, _ := handler.(CatalogGroupSystemHandler)
+	classifSystem, _ := handler.(ClassificationSystemHandler)
+	if catalogSystem == nil && classifSystem == nil {
+		return a
+	}
+	return &v2005SystemAdapter{v2005Adapter: a, catalogSystem: catalogSystem, classifSystem: classifSystem}
+}
+
+func (a *v2005SystemAdapter) HandleCatalogGroupSystem(cs *bmecat2005.CatalogGroupSystem) error {
+	if a.catalogSystem == nil {
+		return nil
+	}
+	return a.catalogSystem.HandleCatalogGroupSystem(&CatalogGroupSystem{
+		ID:          cs.ID,
+		Name:        localizedFromV2005(cs.Name),
+		Description: localizedFromV2005(cs.Description),
+	})
+}
+
+func (a *v2005SystemAdapter) HandleClassificationSystem(cs *bmecat2005.ClassificationSystem) error {
+	if a.classifSystem == nil {
+		return nil
+	}
+	out := &ClassificationSystem{
+		Name:        cs.Name,
+		FullName:    localizedFromV2005(cs.FullName),
+		Version:     cs.Version,
+		Description: localizedFromV2005(cs.Description),
+		Levels:      cs.Levels,
+	}
+	for _, ln := range cs.LevelNames {
+		out.LevelNames = append(out.LevelNames, &ClassificationSystemLevelName{
+			Level: ln.Level,
+			Lang:  ln.Lang,
+			Name:  ln.Value,
+		})
+	}
+	return a.classifSystem.HandleClassificationSystem(out)
+}
+
 func (a *v2005Adapter) HandleHeader(h *bmecat2005.Header) error {
 	if a.header == nil {
 		return nil

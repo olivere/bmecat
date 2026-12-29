@@ -14,9 +14,23 @@ type HeaderHandler interface {
 	HandleHeader(*Header) error
 }
 
+// CatalogGroupSystemHandler is called for each CATALOG_GROUP_SYSTEM, before the
+// HandleCatalogGroup calls for its groups. The system has its ID, name and
+// description, but Groups is nil.
+type CatalogGroupSystemHandler interface {
+	HandleCatalogGroupSystem(*CatalogGroupSystem) error
+}
+
 // CatalogGroupHandler is called for each CATALOG_STRUCTURE element.
 type CatalogGroupHandler interface {
 	HandleCatalogGroup(*CatalogGroup) error
+}
+
+// ClassificationSystemHandler is called for each CLASSIFICATION_SYSTEM, before
+// the HandleClassificationGroup calls for its groups. The system has all its
+// fields except Groups, which is nil.
+type ClassificationSystemHandler interface {
+	HandleClassificationSystem(*ClassificationSystem) error
 }
 
 // ClassificationGroupHandler is called for each CLASSIFICATION_GROUP element.

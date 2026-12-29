@@ -343,8 +343,8 @@ func (cg *CatalogGroup) IsLeaf() bool { return cg.Type == "leaf" }
 
 // CatalogGroupSystem is the version-neutral view of CATALOG_GROUP_SYSTEM: the
 // navigation tree of a catalog. The write path takes it as configuration via
-// WithCatalogGroupSystem. The Reader reports its groups to a
-// CatalogGroupHandler, but not ID, Name and Description.
+// WithCatalogGroupSystem. The Reader reports it without its groups to a
+// CatalogGroupSystemHandler, and the groups to a CatalogGroupHandler.
 type CatalogGroupSystem struct {
 	// ID is GROUP_SYSTEM_ID.
 	ID string
@@ -394,6 +394,9 @@ func (cg *ClassificationGroup) IsLeaf() bool { return cg.Type == "leaf" }
 // and known up front, so the write path takes it as Writer configuration via
 // WithClassificationSystem rather than over a channel; Writer emits it before
 // the product stream in a T_NEW_CATALOG document.
+//
+// The Reader reports it without its groups to a ClassificationSystemHandler, and
+// the groups to a ClassificationGroupHandler.
 //
 // It carries the fields BMEcat 1.2 and 2005 share.
 type ClassificationSystem struct {

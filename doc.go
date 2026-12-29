@@ -13,8 +13,10 @@ https://www.bme.de/initiativen/bmecat/download/.
 and dispatches to the bmecat12 or bmecat2005 reader, normalizing both into the
 version-neutral types in this package. A caller implements the handler
 interfaces it cares about ([HeaderHandler], [ProductHandler],
-[CatalogGroupHandler], [ClassificationGroupHandler], [CompletionHandler]) once,
-and ingests 1.2 and 2005 catalogs through the same code path:
+[CatalogGroupSystemHandler], [CatalogGroupHandler],
+[ClassificationSystemHandler], [ClassificationGroupHandler],
+[CompletionHandler]) once, and ingests 1.2 and 2005 catalogs through the same
+code path:
 
 	r := bmecat.NewReader(file)
 	err := r.Do(ctx, handler)
@@ -79,7 +81,10 @@ that read it as part of a full parse.
 
 The reader reads the file twice. The first pass counts the products and groups
 and collects the product-to-group mappings, which BMEcat stores behind the
-products. The second pass decodes the elements and calls the handlers.
+products. It also collects the name and description of each group system for a
+[CatalogGroupSystemHandler] or [ClassificationSystemHandler], because the
+description of a CATALOG_GROUP_SYSTEM follows its groups. The second pass
+decodes the elements and calls the handlers.
 
 The first pass skips the content of the products. It only checks that their tags
 match and that they keep to the limits on tokens, open elements and depth (see
@@ -112,6 +117,9 @@ reader bounds what one document can make it hold:
     decodes or skips as a whole: a product, the header, a catalog or
     classification group, a product-to-group mapping. While the reader decodes
     such an element, only this limit applies to the tokens inside it.
+    The names and descriptions of all group systems, which the reader collects
+    for a [CatalogGroupSystemHandler] or [ClassificationSystemHandler], count
+    against the same number of bytes together.
   - [WithMaxCatalogGroupMapBytes] limits the heap of the product-to-group
     mappings, which the reader collects before the products to set
     [Product.CatalogGroupIDs]. A product's first mapping takes its two IDs

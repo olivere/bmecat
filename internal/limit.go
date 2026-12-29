@@ -178,6 +178,12 @@ func (d *Decoder) Skip(name string) error {
 	return nil
 }
 
+// Depth returns the number of open elements, including the one whose start tag
+// Token just returned.
+func (d *Decoder) Depth() int {
+	return len(d.open)
+}
+
 // InputOffset returns the input stream byte offset of the current decoder
 // position, as xml.Decoder.InputOffset does.
 func (d *Decoder) InputOffset() int64 {
