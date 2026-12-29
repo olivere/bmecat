@@ -129,8 +129,8 @@ func fullHeader() *bmecat.Header {
 			Currency:    "EUR",
 			Territories: []string{"DE", "AT"},
 		},
-		Buyer:    &bmecat.Buyer{ID: "BUYCO", Name: "BuyCo Inc."},
-		Supplier: &bmecat.Supplier{ID: "SUPPLYCO", Name: "SupplyCo Ltd."},
+		Buyer:    &bmecat.Buyer{ID: "BUYCO", Name: "BuyCo Inc.", IDType: "duns"},
+		Supplier: &bmecat.Supplier{ID: "SUPPLYCO", Name: "SupplyCo Ltd.", IDType: "iln"},
 	}
 }
 

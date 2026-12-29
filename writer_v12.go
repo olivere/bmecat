@@ -217,13 +217,13 @@ func neutralHeaderToV12(h *Header) *bmecat12.Header {
 	if b := h.Buyer; b != nil {
 		out.Buyer = &bmecat12.Buyer{Name: b.Name}
 		if b.ID != "" {
-			out.Buyer.ID = &bmecat12.IDRef{Value: b.ID}
+			out.Buyer.ID = &bmecat12.IDRef{Type: v12IDType(b.IDType, "buyer_specific"), Value: b.ID}
 		}
 	}
 	if s := h.Supplier; s != nil {
 		out.Supplier = &bmecat12.Supplier{Name: s.Name}
 		if s.ID != "" {
-			out.Supplier.ID = &bmecat12.IDRef{Value: s.ID}
+			out.Supplier.ID = &bmecat12.IDRef{Type: v12IDType(s.IDType, "supplier_specific"), Value: s.ID}
 		}
 	}
 	return out
@@ -463,4 +463,18 @@ func neutralUDXToV12(fields []*UDXField) *bmecat12.UserDefinedExtensions {
 		udx.Fields.Add(f.Name, f.Value)
 	}
 	return udx
+}
+
+// v12IDType returns the type of a BUYER_ID or SUPPLIER_ID in BMEcat 1.2, which
+// has a closed list of them: def when none is given, and "iln" for "gln", the
+// later name of the same number.
+func v12IDType(typ, def string) string {
+	switch typ {
+	case "":
+		return def
+	case "gln":
+		return "iln"
+	default:
+		return typ
+	}
 }

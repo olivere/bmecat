@@ -112,12 +112,21 @@ type Catalog struct {
 type Buyer struct {
 	ID   string
 	Name string
+	// IDType is the type attribute of BUYER_ID, which says who issued the ID.
+	// BMEcat 1.2 allows "duns", "iln", "buyer_specific" and
+	// "supplier_specific"; 2005 allows others, such as "gln". When it is empty,
+	// the Writer uses "buyer_specific" in 1.2 and omits the attribute in 2005.
+	IDType string
 }
 
 // Supplier is the version-neutral view of the SUPPLIER element.
 type Supplier struct {
 	ID   string
 	Name string
+	// IDType is the type attribute of SUPPLIER_ID, with the same values as
+	// Buyer.IDType. When it is empty, the Writer uses "supplier_specific" in
+	// 1.2, where the attribute is mandatory, and omits it in 2005.
+	IDType string
 }
 
 // Product is the version-neutral view of a catalog product. It maps a 1.2

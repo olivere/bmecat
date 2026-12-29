@@ -213,13 +213,13 @@ func neutralHeaderToV2005(h *Header) *bmecat2005.Header {
 	if b := h.Buyer; b != nil {
 		out.Buyer = &bmecat2005.Buyer{Name: b.Name}
 		if b.ID != "" {
-			out.Buyer.ID = &bmecat2005.IDRef{Value: b.ID}
+			out.Buyer.ID = &bmecat2005.IDRef{Type: b.IDType, Value: b.ID}
 		}
 	}
 	if s := h.Supplier; s != nil {
 		out.Supplier = &bmecat2005.Supplier{Name: s.Name}
 		if s.ID != "" {
-			out.Supplier.ID = &bmecat2005.IDRef{Value: s.ID}
+			out.Supplier.ID = &bmecat2005.IDRef{Type: s.IDType, Value: s.ID}
 		}
 	}
 	return out
