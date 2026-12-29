@@ -282,7 +282,7 @@ func (w *Writer) writeArticles(ctx context.Context, writer CatalogWriter) error 
 				stop = true
 				break
 			}
-			if err := w.writeArticle(a); err != nil {
+			if err := w.writeArticle(a, writer.Transaction()); err != nil {
 				return fmt.Errorf("unable to write SUPPLIER_AID %q: %w", a.SupplierAID, err)
 			}
 			written++
@@ -299,13 +299,28 @@ func (w *Writer) writeArticles(ctx context.Context, writer CatalogWriter) error 
 	return nil
 }
 
-func (w *Writer) writeArticle(a *Article) error {
-	// TODO(oe) Only serialize the part of the article that is required by w.Transaction
-	err := w.enc.Encode(a)
-	if err != nil {
-		return err
+// writeArticle encodes a, for a price update only the parts its DTD allows: the
+// ID, the prices and the user-defined extensions, with the mode "update".
+func (w *Writer) writeArticle(a *Article, tx Transaction) error {
+	if tx != UpdatePrices {
+		return w.enc.Encode(a)
 	}
-	return nil
+	return w.enc.Encode(&priceUpdate{
+		Mode:         "update",
+		SupplierAID:  a.SupplierAID,
+		PriceDetails: a.PriceDetails,
+		UDX:          a.UDX,
+	})
+}
+
+// priceUpdate is Article as T_UPDATE_PRICES defines it.
+type priceUpdate struct {
+	XMLName xml.Name `xml:"ARTICLE"`
+
+	Mode         string                 `xml:"mode,attr"`
+	SupplierAID  string                 `xml:"SUPPLIER_AID"`
+	PriceDetails []*ArticlePriceDetails `xml:"ARTICLE_PRICE_DETAILS"`
+	UDX          *UserDefinedExtensions `xml:"USER_DEFINED_EXTENSIONS,omitempty"`
 }
 
 // writeCatalogGroupMaps encodes the mappings the producer yields, each with
