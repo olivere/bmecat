@@ -545,7 +545,7 @@ func TestDoRejectsHandlerWithoutInterfaces(t *testing.T) {
 			if errors.Is(err, errUnreadable) {
 				t.Fatalf("Do read the input before rejecting the handler: %v", err)
 			}
-			for _, name := range []string{"HeaderHandler", "ProductHandler", "CatalogGroupSystemHandler", "CatalogGroupHandler", "ClassificationSystemHandler", "ClassificationGroupHandler", "CompletionHandler"} {
+			for _, name := range []string{"HeaderHandler", "ProductHandler", "CatalogGroupSystemHandler", "CatalogGroupHandler", "ClassificationSystemHandler", "ClassificationGroupHandler", "CatalogGroupMappingHandler", "CompletionHandler"} {
 				if !strings.Contains(err.Error(), name) {
 					t.Errorf("error %q does not name %s", err, name)
 				}

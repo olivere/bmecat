@@ -368,6 +368,18 @@ func (cs *CatalogGroupSystem) IsBlank() bool {
 	return true
 }
 
+// CatalogGroupMapping is the version-neutral view of a product-to-group mapping
+// (ARTICLE_TO_CATALOGGROUP_MAP in 1.2, PRODUCT_TO_CATALOGGROUP_MAP in 2005) on
+// its own, for a product the document does not contain. See
+// WithCatalogGroupMappings and CatalogGroupMappingHandler.
+type CatalogGroupMapping struct {
+	ProductID      string
+	CatalogGroupID string
+	// Mode is "new" or "delete" in a product update. The Writer defaults it to
+	// "new" there; in a new catalog it omits "new" and rejects "delete".
+	Mode string
+}
+
 // ClassificationGroup is the version-neutral view of a CLASSIFICATION_GROUP
 // element.
 type ClassificationGroup struct {

@@ -43,28 +43,47 @@ func newV2005Adapter(handler any, transaction Transaction) *v2005Adapter {
 	return a
 }
 
-// v2005SystemAdapter adds the callbacks for the group systems. It is separate
-// from v2005Adapter because the Reader only collects the systems, and fails on
-// what is wrong with them, for a handler that has these callbacks.
-type v2005SystemAdapter struct {
-	*v2005Adapter
+// newV2005Handler returns the handler that passes everything on to handler. It has
+// the callbacks of v2005Systems and v2005Mappings only when handler asks for them,
+// because the Reader does extra work, and fails on what is wrong with these
+// elements, for a handler that has them.
+func newV2005Handler(handler any, transaction Transaction) any {
+	a := newV2005Adapter(handler, transaction)
+	var s v2005Systems
+	s.catalogSystem, _ = handler.(CatalogGroupSystemHandler)
+	s.classifSystem, _ = handler.(ClassificationSystemHandler)
+	mapping, hasMapping := handler.(CatalogGroupMappingHandler)
+	m := v2005Mappings{mapping: mapping}
+	hasSystem := s.catalogSystem != nil || s.classifSystem != nil
+	switch {
+	case hasSystem && hasMapping:
+		return struct {
+			*v2005Adapter
+			v2005Systems
+			v2005Mappings
+		}{a, s, m}
+	case hasSystem:
+		return struct {
+			*v2005Adapter
+			v2005Systems
+		}{a, s}
+	case hasMapping:
+		return struct {
+			*v2005Adapter
+			v2005Mappings
+		}{a, m}
+	default:
+		return a
+	}
+}
 
+// v2005Systems passes on the group systems.
+type v2005Systems struct {
 	catalogSystem CatalogGroupSystemHandler
 	classifSystem ClassificationSystemHandler
 }
 
-// newV2005Handler returns the handler that passes everything on to handler.
-func newV2005Handler(handler any, transaction Transaction) any {
-	a := newV2005Adapter(handler, transaction)
-	catalogSystem, _ := handler.(CatalogGroupSystemHandler)
-	classifSystem, _ := handler.(ClassificationSystemHandler)
-	if catalogSystem == nil && classifSystem == nil {
-		return a
-	}
-	return &v2005SystemAdapter{v2005Adapter: a, catalogSystem: catalogSystem, classifSystem: classifSystem}
-}
-
-func (a *v2005SystemAdapter) HandleCatalogGroupSystem(cs *bmecat2005.CatalogGroupSystem) error {
+func (a v2005Systems) HandleCatalogGroupSystem(cs *bmecat2005.CatalogGroupSystem) error {
 	if a.catalogSystem == nil {
 		return nil
 	}
@@ -75,7 +94,7 @@ func (a *v2005SystemAdapter) HandleCatalogGroupSystem(cs *bmecat2005.CatalogGrou
 	})
 }
 
-func (a *v2005SystemAdapter) HandleClassificationSystem(cs *bmecat2005.ClassificationSystem) error {
+func (a v2005Systems) HandleClassificationSystem(cs *bmecat2005.ClassificationSystem) error {
 	if a.classifSystem == nil {
 		return nil
 	}
@@ -94,6 +113,19 @@ func (a *v2005SystemAdapter) HandleClassificationSystem(cs *bmecat2005.Classific
 		})
 	}
 	return a.classifSystem.HandleClassificationSystem(out)
+}
+
+// v2005Mappings passes on the mappings of products that are not in the document.
+type v2005Mappings struct {
+	mapping CatalogGroupMappingHandler
+}
+
+func (a v2005Mappings) HandleCatalogGroupMapping(m *bmecat2005.ProductToCatalogGroupMap) error {
+	return a.mapping.HandleCatalogGroupMapping(&CatalogGroupMapping{
+		ProductID:      m.ProductID,
+		CatalogGroupID: m.CatalogGroupID,
+		Mode:           m.Mode,
+	})
 }
 
 func (a *v2005Adapter) HandleHeader(h *bmecat2005.Header) error {

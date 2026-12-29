@@ -282,8 +282,8 @@ func versionFromNamespace(ns string) (Version, bool) {
 // Do reads the BMEcat file, detecting its version and dispatching to the
 // matching version reader. The handler may implement any combination of
 // HeaderHandler, CatalogGroupSystemHandler, CatalogGroupHandler,
-// ClassificationSystemHandler, ClassificationGroupHandler, ProductHandler and
-// CompletionHandler. Do returns an error without reading when the handler
+// ClassificationSystemHandler, ClassificationGroupHandler, ProductHandler,
+// CatalogGroupMappingHandler and CompletionHandler. Do returns an error without reading when the handler
 // implements none of them.
 //
 // Do reads the file twice and calls the handlers in the second pass. When it
@@ -292,7 +292,7 @@ func versionFromNamespace(ns string) (Version, bool) {
 // reported before any handler is called.
 func (r *Reader) Do(ctx context.Context, handler any) error {
 	if !isHandler(handler) {
-		return fmt.Errorf("bmecat: handler %T implements none of HeaderHandler, ProductHandler, CatalogGroupSystemHandler, CatalogGroupHandler, ClassificationSystemHandler, ClassificationGroupHandler or CompletionHandler", handler)
+		return fmt.Errorf("bmecat: handler %T implements none of HeaderHandler, ProductHandler, CatalogGroupSystemHandler, CatalogGroupHandler, ClassificationSystemHandler, ClassificationGroupHandler, CatalogGroupMappingHandler or CompletionHandler", handler)
 	}
 	version, err := r.DetectVersion()
 	if err != nil {
@@ -342,7 +342,8 @@ func (r *Reader) do2005(ctx context.Context, handler any, transaction Transactio
 func isHandler(handler any) bool {
 	switch handler.(type) {
 	case HeaderHandler, ProductHandler, CatalogGroupSystemHandler, CatalogGroupHandler,
-		ClassificationSystemHandler, ClassificationGroupHandler, CompletionHandler:
+		ClassificationSystemHandler, ClassificationGroupHandler, CatalogGroupMappingHandler,
+		CompletionHandler:
 		return true
 	default:
 		return false

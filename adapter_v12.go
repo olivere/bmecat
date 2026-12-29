@@ -42,28 +42,47 @@ func newV12Adapter(handler any, transaction Transaction) *v12Adapter {
 	return a
 }
 
-// v12SystemAdapter adds the callbacks for the group systems. It is separate
-// from v12Adapter because the Reader only collects the systems, and fails on
-// what is wrong with them, for a handler that has these callbacks.
-type v12SystemAdapter struct {
-	*v12Adapter
+// newV12Handler returns the handler that passes everything on to handler. It has
+// the callbacks of v12Systems and v12Mappings only when handler asks for them,
+// because the Reader does extra work, and fails on what is wrong with these
+// elements, for a handler that has them.
+func newV12Handler(handler any, transaction Transaction) any {
+	a := newV12Adapter(handler, transaction)
+	var s v12Systems
+	s.catalogSystem, _ = handler.(CatalogGroupSystemHandler)
+	s.classifSystem, _ = handler.(ClassificationSystemHandler)
+	mapping, hasMapping := handler.(CatalogGroupMappingHandler)
+	m := v12Mappings{mapping: mapping}
+	hasSystem := s.catalogSystem != nil || s.classifSystem != nil
+	switch {
+	case hasSystem && hasMapping:
+		return struct {
+			*v12Adapter
+			v12Systems
+			v12Mappings
+		}{a, s, m}
+	case hasSystem:
+		return struct {
+			*v12Adapter
+			v12Systems
+		}{a, s}
+	case hasMapping:
+		return struct {
+			*v12Adapter
+			v12Mappings
+		}{a, m}
+	default:
+		return a
+	}
+}
 
+// v12Systems passes on the group systems.
+type v12Systems struct {
 	catalogSystem CatalogGroupSystemHandler
 	classifSystem ClassificationSystemHandler
 }
 
-// newV12Handler returns the handler that passes everything on to handler.
-func newV12Handler(handler any, transaction Transaction) any {
-	a := newV12Adapter(handler, transaction)
-	catalogSystem, _ := handler.(CatalogGroupSystemHandler)
-	classifSystem, _ := handler.(ClassificationSystemHandler)
-	if catalogSystem == nil && classifSystem == nil {
-		return a
-	}
-	return &v12SystemAdapter{v12Adapter: a, catalogSystem: catalogSystem, classifSystem: classifSystem}
-}
-
-func (a *v12SystemAdapter) HandleCatalogGroupSystem(cs *bmecat12.CatalogGroupSystem) error {
+func (a v12Systems) HandleCatalogGroupSystem(cs *bmecat12.CatalogGroupSystem) error {
 	if a.catalogSystem == nil {
 		return nil
 	}
@@ -74,7 +93,7 @@ func (a *v12SystemAdapter) HandleCatalogGroupSystem(cs *bmecat12.CatalogGroupSys
 	})
 }
 
-func (a *v12SystemAdapter) HandleClassificationSystem(cs *bmecat12.ClassificationSystem) error {
+func (a v12Systems) HandleClassificationSystem(cs *bmecat12.ClassificationSystem) error {
 	if a.classifSystem == nil {
 		return nil
 	}
@@ -92,6 +111,19 @@ func (a *v12SystemAdapter) HandleClassificationSystem(cs *bmecat12.Classificatio
 		})
 	}
 	return a.classifSystem.HandleClassificationSystem(out)
+}
+
+// v12Mappings passes on the mappings of products that are not in the document.
+type v12Mappings struct {
+	mapping CatalogGroupMappingHandler
+}
+
+func (a v12Mappings) HandleCatalogGroupMapping(m *bmecat12.ArticleToCatalogGroupMap) error {
+	return a.mapping.HandleCatalogGroupMapping(&CatalogGroupMapping{
+		ProductID:      m.ArticleID,
+		CatalogGroupID: m.CatalogGroupID,
+		Mode:           m.Mode,
+	})
 }
 
 func (a *v12Adapter) HandleHeader(h *bmecat12.Header) error {

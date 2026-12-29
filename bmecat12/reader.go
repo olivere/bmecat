@@ -57,6 +57,15 @@ type ArticleHandler interface {
 	HandleArticle(*Article) error
 }
 
+// CatalogGroupMappingHandler, if implemented by a handler, is called for each
+// ARTICLE_TO_CATALOGGROUP_MAP whose article the Reader did not find before it in the
+// document. An update can move an article between groups without repeating it.
+// The mappings of the articles in the document are in Article.CatalogGroupIDs and
+// Article.RemovedCatalogGroupIDs instead.
+type CatalogGroupMappingHandler interface {
+	HandleCatalogGroupMapping(*ArticleToCatalogGroupMap) error
+}
+
 // CompletionHandler, if implemented by a handler, is called once when
 // the Reader is done parsing the BMEcat document, also when HandleHeader
 // stopped it with io.EOF. It is not called when Do returns an error.
@@ -199,8 +208,8 @@ func WithMaxCatalogGroupMapBytes(n int64) ReaderOption {
 //
 // The handler may implement any combination of HeaderHandler,
 // CatalogGroupSystemHandler, CatalogGroupHandler, ClassificationSystemHandler,
-// ClassificationGroupHandler, ArticleHandler and CompletionHandler; only the
-// implemented callbacks are invoked.
+// ClassificationGroupHandler, ArticleHandler, CatalogGroupMappingHandler and
+// CompletionHandler; only the implemented callbacks are invoked.
 //
 // Do reads the file twice: the first pass counts the elements and collects the
 // catalog group mappings, the second calls the handlers. When Do returns an
@@ -219,6 +228,7 @@ func (r *Reader) Do(ctx context.Context, handler any) error {
 		ClassifGroup  ClassificationGroupHandler
 		Article       ArticleHandler
 		Complete      CompletionHandler
+		Mapping       CatalogGroupMappingHandler
 	}
 	if f, ok := handler.(HeaderHandler); ok {
 		h.Header = f
@@ -237,6 +247,9 @@ func (r *Reader) Do(ctx context.Context, handler any) error {
 	}
 	if f, ok := handler.(ArticleHandler); ok {
 		h.Article = f
+	}
+	if f, ok := handler.(CatalogGroupMappingHandler); ok {
+		h.Mapping = f
 	}
 	if f, ok := handler.(CompletionHandler); ok {
 		h.Complete = f
@@ -403,6 +416,24 @@ func (r *Reader) Do(ctx context.Context, handler any) error {
 					}
 				}
 				lastAID = a.SupplierAID
+				if h.Mapping != nil {
+					groups.SetFound(a.SupplierAID)
+					removed.SetFound(a.SupplierAID)
+				}
+			case "ARTICLE_TO_CATALOGGROUP_MAP":
+				if h.Mapping == nil {
+					break
+				}
+				var m ArticleToCatalogGroupMap
+				if err := dec.DecodeElement(&m, &se); err != nil {
+					return fmt.Errorf("bmecat/reader: unable to decode ARTICLE_TO_CATALOGGROUP_MAP around byte offset %d: %w", dec.InputOffset(), err)
+				}
+				if groups.Found(m.ArticleID) || removed.Found(m.ArticleID) {
+					break
+				}
+				if err := h.Mapping.HandleCatalogGroupMapping(&m); err != nil {
+					return fmt.Errorf("bmecat/reader: handler for ARTICLE_TO_CATALOGGROUP_MAP of %q returned an error around byte offset %d: %w", m.ArticleID, dec.InputOffset(), err)
+				}
 			}
 		}
 		if r.progress != nil && time.Since(reported) >= time.Second {
