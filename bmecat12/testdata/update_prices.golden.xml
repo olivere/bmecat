@@ -57,7 +57,7 @@
     </USER_DEFINED_EXTENSIONS>
   </HEADER>
   <T_UPDATE_PRICES prev_version="42">
-    <ARTICLE>
+    <ARTICLE mode="update">
       <SUPPLIER_AID>1000</SUPPLIER_AID>
       <ARTICLE_PRICE_DETAILS>
         <DATETIME type="valid_start_date">
