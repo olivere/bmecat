@@ -62,7 +62,7 @@ var (
 )
 
 type IDRef struct {
-	Type  string `xml:"type,attr"`
+	Type  string `xml:"type,attr,omitempty"`
 	Value string `xml:",chardata"`
 }
 

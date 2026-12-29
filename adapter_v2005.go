@@ -206,13 +206,13 @@ func convertV2005Header(h *bmecat2005.Header) *Header {
 	if b := h.Buyer; b != nil {
 		out.Buyer = &Buyer{Name: b.Name}
 		if b.ID != nil {
-			out.Buyer.ID = b.ID.Value
+			out.Buyer.ID, out.Buyer.IDType = b.ID.Value, b.ID.Type
 		}
 	}
 	if s := h.Supplier; s != nil {
 		out.Supplier = &Supplier{Name: s.Name}
 		if s.ID != nil {
-			out.Supplier.ID = s.ID.Value
+			out.Supplier.ID, out.Supplier.IDType = s.ID.Value, s.ID.Type
 		}
 	}
 	return out
