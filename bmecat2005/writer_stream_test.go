@@ -20,7 +20,6 @@ type funcCatalog struct {
 }
 
 func (funcCatalog) Transaction() bmecat2005.Transaction                    { return bmecat2005.NewCatalog }
-func (funcCatalog) Language() string                                       { return "deu" }
 func (funcCatalog) PreviousVersion() int                                   { return 0 }
 func (c funcCatalog) Header() *bmecat2005.Header                           { return c.header }
 func (funcCatalog) ClassificationSystem() *bmecat2005.ClassificationSystem { return nil }

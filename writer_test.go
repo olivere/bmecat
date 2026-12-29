@@ -112,8 +112,9 @@ func fullProduct() *bmecat.Product {
 		Mimes: []*bmecat.Mime{{
 			Type: "image/jpeg", Source: bmecat.Localized("img.jpg"), Descr: bmecat.Localized("Image"), Purpose: "normal", Order: 1,
 		}},
-		UDX:             []*bmecat.UDXField{{Name: "SYSTEM.CUSTOM_FIELD1", Value: "A"}},
-		CatalogGroupIDs: []string{"G-1"},
+		UDX:                    []*bmecat.UDXField{{Name: "SYSTEM.CUSTOM_FIELD1", Value: "A"}},
+		CatalogGroupIDs:        []string{"G-1"},
+		RemovedCatalogGroupIDs: []string{"OLD"},
 	}
 }
 
