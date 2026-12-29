@@ -240,3 +240,20 @@ func ExampleWriter_writeFunc() {
 	// Catalog "Spring Catalog" (BMEcat 2005)
 	// - 1000: Widget (GTIN 1234567890123)
 }
+
+// catalogChecker makes the reader decode every product and drops the result.
+type catalogChecker struct{}
+
+func (catalogChecker) HandleProduct(*bmecat.Product) error { return nil }
+
+// Without a ProductHandler, the reader skips the products and does not notice
+// the invalid price.
+func ExampleReader_Do_check() {
+	const doc = `<BMECAT version="1.2"><T_NEW_CATALOG><ARTICLE><SUPPLIER_AID>1</SUPPLIER_AID>
+<ARTICLE_PRICE_DETAILS><ARTICLE_PRICE><PRICE_AMOUNT>n/a</PRICE_AMOUNT></ARTICLE_PRICE></ARTICLE_PRICE_DETAILS>
+</ARTICLE></T_NEW_CATALOG></BMECAT>`
+
+	err := bmecat.NewReader(strings.NewReader(doc)).Do(context.Background(), catalogChecker{})
+	fmt.Println("valid:", err == nil)
+	// Output: valid: false
+}

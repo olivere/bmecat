@@ -79,6 +79,25 @@ handlers. A file that is cut off or has mismatched tags fails before any handler
 is called, but other errors inside a product surface only when the second pass
 gets there. Commit an import only once `Do` returned nil.
 
+### Reading without the products
+
+When your handler implements neither `ProductHandler` nor
+`CatalogGroupMappingHandler`, the reader skips the content of the products. That
+makes it much faster to read only the header or the groups: about 30 ms instead
+of 250 ms for 1,000 products of 8 KiB.
+
+The catch is that `Do` then does not report invalid values inside a product, such
+as a price that is not a number, or a product over the element limit. A file
+that is cut off or has mismatched tags still fails. To check a whole catalog,
+implement `ProductHandler`, even if it does nothing:
+
+```go
+// catalogChecker makes the reader decode every product and drops the result.
+type catalogChecker struct{}
+
+func (catalogChecker) HandleProduct(*bmecat.Product) error { return nil }
+```
+
 ## Limits for untrusted input
 
 `encoding/xml` holds a whole XML token in memory, and the reader decodes each
