@@ -1,6 +1,10 @@
 package bmecat12
 
-import "encoding/xml"
+import (
+	"encoding/xml"
+	"strconv"
+	"strings"
+)
 
 // CatalogGroupSystem is the navigation tree of a new catalog. The group
 // system description follows the CATALOG_STRUCTURE entries in both versions.
@@ -75,5 +79,24 @@ type ArticleToCatalogGroupMap struct {
 	ArticleID      string `xml:"ART_ID"`
 	CatalogGroupID string `xml:"CATALOG_GROUP_ID"`
 	// Order is the position of the article within the group.
+	// When reading, a value that is not an integer counts as unset.
 	Order int `xml:"ARTICLE_TO_CATALOGGROUP_MAP_ORDER,omitempty"`
+}
+
+// UnmarshalXML reads the mapping. The order is only a hint for sorting, so a
+// malformed one leaves Order at 0 instead of failing the whole document.
+func (m *ArticleToCatalogGroupMap) UnmarshalXML(d *xml.Decoder, start xml.StartElement) error {
+	type Plain ArticleToCatalogGroupMap // drops this method; exported for XMLName
+	var in struct {
+		Plain
+		Order string `xml:"ARTICLE_TO_CATALOGGROUP_MAP_ORDER"` // hides Plain.Order
+	}
+	if err := d.DecodeElement(&in, &start); err != nil {
+		return err
+	}
+	*m = ArticleToCatalogGroupMap(in.Plain)
+	if order, err := strconv.Atoi(strings.TrimSpace(in.Order)); err == nil {
+		m.Order = order
+	}
+	return nil
 }
