@@ -1,21 +1,32 @@
 package internal
 
-import "fmt"
+import (
+	"fmt"
+	"slices"
+)
 
 // DefaultMaxGroupMapBytes is the default limit on the heap the
 // product-to-group mappings of one document may take. A product with one
-// group is charged 240 bytes plus its two IDs, so the default holds some 2
+// group is charged 144 bytes plus its ID, so the default holds more than 3
 // million of them.
 const DefaultMaxGroupMapBytes int64 = 512 << 20
 
 // Heap of one entry beyond its ID, at the worst load of Go's maps:
 // groupMapKeyBytes for a product (its map slot and its productGroups),
-// groupMapPairBytes for a product-group pair (its slot in the pair set and
-// its slice element with append growth).
+// groupMapPairBytes for a product-group pair (its slice element with append
+// growth), groupMapSeenBytes for a pair in a seen set, and groupMapGroupBytes
+// for a distinct group (its slot in ids).
 const (
-	groupMapKeyBytes  = 112
-	groupMapPairBytes = 128
+	groupMapKeyBytes   = 112
+	groupMapPairBytes  = 32
+	groupMapSeenBytes  = 64
+	groupMapGroupBytes = 80
 )
+
+// maxScan is the number of groups up to which a product finds a repeated group
+// by looking through its slice. Beyond it, the product gets a set, so that a
+// product with very many groups does not take quadratic time.
+const maxScan = 16
 
 // GroupMap collects the catalog groups of each product from the
 // product-to-group mappings of a document, in document order and without
@@ -23,22 +34,25 @@ const (
 // estimated heap exceeds its budget.
 type GroupMap struct {
 	products map[string]*productGroups
-	seen     map[groupPair]struct{}
-	n        *int64 // estimated heap, shared with siblings
+	ids      map[string]string // the one copy of each group ID, shared with siblings
+	n        *int64            // estimated heap, shared with siblings
 	max      int64
 }
 
-// productGroups holds the groups of one product. The pair set refers to the
-// product by this pointer, so the map key is the only copy of a product ID
-// the GroupMap keeps, however many groups the product has.
+// productGroups holds the groups of one product.
 type productGroups struct {
 	groups []string
-	found  bool // whether the document has the product
+	seen   map[string]struct{} // the groups, once there are more than maxScan
+	found  bool                // whether the document has the product
 }
 
-type groupPair struct {
-	product *productGroups
-	group   string
+// has reports whether the product has the group.
+func (p *productGroups) has(group string) bool {
+	if p.seen != nil {
+		_, ok := p.seen[group]
+		return ok
+	}
+	return slices.Contains(p.groups, group)
 }
 
 // NewGroupMap returns an empty GroupMap with a budget of max bytes. A
@@ -46,7 +60,7 @@ type groupPair struct {
 func NewGroupMap(max int64) *GroupMap {
 	return &GroupMap{
 		products: make(map[string]*productGroups),
-		seen:     make(map[groupPair]struct{}),
+		ids:      make(map[string]string),
 		n:        new(int64),
 		max:      max,
 	}
@@ -55,7 +69,7 @@ func NewGroupMap(max int64) *GroupMap {
 // NewSibling returns an empty GroupMap that draws on the same budget as m.
 func (m *GroupMap) NewSibling() *GroupMap {
 	s := NewGroupMap(m.max)
-	s.n = m.n
+	s.n, s.ids = m.n, m.ids
 	return s
 }
 
@@ -63,25 +77,45 @@ func (m *GroupMap) NewSibling() *GroupMap {
 // ignored.
 func (m *GroupMap) Add(product, group string) error {
 	p, known := m.products[product]
-	if known {
-		if _, ok := m.seen[groupPair{p, group}]; ok {
-			return nil
-		}
+	if known && p.has(group) {
+		return nil
 	}
-	cost := stringBytes(len(group)) + groupMapPairBytes
+	cost := int64(groupMapPairBytes)
 	if !known {
 		cost += stringBytes(len(product)) + groupMapKeyBytes
+		p = &productGroups{}
+	}
+	switch n := len(p.groups); {
+	case n == maxScan:
+		cost += (maxScan + 1) * groupMapSeenBytes
+	case n > maxScan:
+		cost += groupMapSeenBytes
+	}
+	id, shared := m.ids[group]
+	if !shared {
+		cost += stringBytes(len(group)) + groupMapGroupBytes
+		id = group
 	}
 	if m.max >= 0 && *m.n+cost > m.max {
 		return fmt.Errorf("%w: the product-to-group mappings take more than %d bytes", ErrLimitExceeded, m.max)
 	}
 	*m.n += cost
 	if !known {
-		p = &productGroups{}
 		m.products[product] = p
 	}
-	p.groups = append(p.groups, group)
-	m.seen[groupPair{p, group}] = struct{}{}
+	if !shared {
+		m.ids[id] = id
+	}
+	p.groups = append(p.groups, id)
+	switch {
+	case p.seen != nil:
+		p.seen[id] = struct{}{}
+	case len(p.groups) > maxScan:
+		p.seen = make(map[string]struct{}, len(p.groups))
+		for _, g := range p.groups {
+			p.seen[g] = struct{}{}
+		}
+	}
 	return nil
 }
 

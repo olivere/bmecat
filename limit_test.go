@@ -490,10 +490,8 @@ func liveHeap() uint64 {
 }
 
 // TestReadLimitsCatalogGroupMapLongIDs maps a product to many groups, or a
-// group to many products, through 1 MiB IDs. The reader keeps a product ID
-// once however many groups the product has, so many groups of a long product
-// ID stay within the budget. Every pair keeps its own group ID, so a long
-// group ID of many products exceeds it.
+// group to many products, through 1 MiB IDs. The reader keeps each distinct ID
+// once, so both stay within the budget, and only different long IDs exceed it.
 func TestReadLimitsCatalogGroupMapLongIDs(t *testing.T) {
 	if testing.Short() {
 		t.Skip("reads or allocates too much for the race detector")
@@ -527,7 +525,8 @@ func TestReadLimitsCatalogGroupMapLongIDs(t *testing.T) {
 		wantErr bool
 	}{
 		{name: "long product ID", pair: func(i int) (string, string) { return id, fmt.Sprintf("G%d", i) }},
-		{name: "long group ID", pair: func(i int) (string, string) { return fmt.Sprintf("P%d", i), id }, wantErr: true},
+		{name: "long group ID", pair: func(i int) (string, string) { return fmt.Sprintf("P%d", i), id }},
+		{name: "different long group IDs", pair: func(i int) (string, string) { return "P", fmt.Sprintf("G%d", i) + id }, wantErr: true},
 	}
 	for _, v := range versions {
 		for _, tt := range tests {

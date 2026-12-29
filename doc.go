@@ -122,9 +122,10 @@ reader bounds what one document can make it hold:
     against the same number of bytes together.
   - [WithMaxCatalogGroupMapBytes] limits the heap of the product-to-group
     mappings, which the reader collects before the products to set
-    [Product.CatalogGroupIDs]. A product's first mapping takes its two IDs
-    plus about 250 bytes, each further group of the product its group ID
-    plus about 130 bytes. A repeated mapping is dropped and costs nothing.
+    [Product.CatalogGroupIDs]. A product takes its ID plus about 150 bytes
+    with its first group and about 30 bytes for each further one, or 100
+    beyond 16 groups. A distinct group ID is kept once and takes its length
+    plus about 80 bytes. A repeated mapping is dropped and costs nothing.
   - Elements may nest at most 10,000 levels deep, the depth encoding/xml
     allows when unmarshaling. This bound is fixed.
 
@@ -135,7 +136,7 @@ heap, so the default element limit costs at most some 350 MiB. A start tag
 made of many small attributes just under the default token limit takes about
 as much, and one made of namespace declarations makes encoding/xml allocate
 about 32 times its size before the reader can reject it. The mapping budget
-defaults to 512 MiB ([DefaultMaxCatalogGroupMapBytes]), some 2 million
+defaults to 512 MiB ([DefaultMaxCatalogGroupMapBytes]), some 3 million
 products with one group each.
 
 The byte limits count raw input bytes before charset decoding, so a

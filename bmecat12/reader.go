@@ -185,9 +185,10 @@ func WithMaxElementBytes(n int64) ReaderOption {
 // WithMaxCatalogGroupMapBytes limits the heap the ARTICLE_TO_CATALOGGROUP_MAP
 // entries of a document may take. The Reader collects them in its first pass
 // to set Article.CatalogGroupIDs, so they stay in memory for the whole
-// read. An article's first mapping takes its two IDs plus about 250 bytes,
-// each further group of the article its group ID plus about 130 bytes, and a
-// repeated mapping nothing. These figures assume Go's maps at their worst
+// read. An article takes its ID plus about 150 bytes with its first group and
+// about 30 bytes for each further one, or 100 beyond 16 groups. A distinct
+// group ID takes its length plus about 80 bytes, a repeated mapping nothing.
+// These figures assume Go's maps at their worst
 // load, so a document usually takes less.
 //
 // n == 0 keeps the default, DefaultMaxCatalogGroupMapBytes. A negative n
