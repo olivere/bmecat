@@ -300,8 +300,12 @@ func (w *Writer) writeArticles(ctx context.Context, writer CatalogWriter) error 
 }
 
 // writeArticle encodes a, for a price update only the parts its DTD allows: the
-// ID, the prices and the user-defined extensions, with the mode "update".
+// ID, the prices and the user-defined extensions, with the mode "update". A nil
+// article writes nothing.
 func (w *Writer) writeArticle(a *Article, tx Transaction) error {
+	if a == nil {
+		return nil
+	}
 	if tx != UpdatePrices {
 		return w.enc.Encode(a)
 	}

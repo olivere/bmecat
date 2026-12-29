@@ -292,8 +292,12 @@ func (w *Writer) writeProducts(ctx context.Context, writer CatalogWriter) error 
 }
 
 // writeProduct encodes p, for a price update only the parts its DTD allows: the
-// ID, the prices and the user-defined extensions, with the mode "update".
+// ID, the prices and the user-defined extensions, with the mode "update". A nil
+// product writes nothing.
 func (w *Writer) writeProduct(p *Product, tx Transaction) error {
+	if p == nil {
+		return nil
+	}
 	if tx != UpdatePrices {
 		return w.enc.Encode(p)
 	}
