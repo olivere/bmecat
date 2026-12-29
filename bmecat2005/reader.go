@@ -52,7 +52,9 @@ type ClassificationSystemHandler interface {
 }
 
 // ProductHandler, if implemented by a handler, is called whenever
-// the Reader passed a PRODUCT element with a product.
+// the Reader passed a PRODUCT element with a product. When the handler
+// implements neither ProductHandler nor CatalogGroupMappingHandler, the Reader
+// skips the content of the products and does not report invalid values in it.
 type ProductHandler interface {
 	HandleProduct(*Product) error
 }
@@ -249,6 +251,9 @@ func (r *Reader) Do(ctx context.Context, handler any) error {
 	if f, ok := handler.(ProductHandler); ok {
 		h.Product = f
 	}
+	if f, ok := handler.(internal.ProductFilter); ok && !f.WantsProducts() {
+		h.Product = nil
+	}
 	if f, ok := handler.(CatalogGroupMappingHandler); ok {
 		h.Mapping = f
 	}
@@ -403,6 +408,12 @@ func (r *Reader) Do(ctx context.Context, handler any) error {
 					}
 				}
 			case "PRODUCT":
+				if h.Product == nil && h.Mapping == nil {
+					if err := dec.SkipContent(ctx); err != nil {
+						return err
+					}
+					break
+				}
 				var p Product
 				if err := dec.DecodeElement(&p, &se); err != nil {
 					return fmt.Errorf("bmecat/reader: unable to decode PRODUCT after SUPPLIER_PID %q around byte offset %d: %w", lastPID, dec.InputOffset(), err)

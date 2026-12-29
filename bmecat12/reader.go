@@ -52,7 +52,9 @@ type ClassificationSystemHandler interface {
 }
 
 // ArticleHandler, if implemented by a handler, is called whenever
-// the Reader passed an ARTICLE element with a product.
+// the Reader passed an ARTICLE element with a product. When the handler
+// implements neither ArticleHandler nor CatalogGroupMappingHandler, the Reader
+// skips the content of the articles and does not report invalid values in it.
 type ArticleHandler interface {
 	HandleArticle(*Article) error
 }
@@ -249,6 +251,9 @@ func (r *Reader) Do(ctx context.Context, handler any) error {
 	if f, ok := handler.(ArticleHandler); ok {
 		h.Article = f
 	}
+	if f, ok := handler.(internal.ProductFilter); ok && !f.WantsProducts() {
+		h.Article = nil
+	}
 	if f, ok := handler.(CatalogGroupMappingHandler); ok {
 		h.Mapping = f
 	}
@@ -403,6 +408,12 @@ func (r *Reader) Do(ctx context.Context, handler any) error {
 					}
 				}
 			case "ARTICLE":
+				if h.Article == nil && h.Mapping == nil {
+					if err := dec.SkipContent(ctx); err != nil {
+						return err
+					}
+					break
+				}
 				var a Article
 				if err := dec.DecodeElement(&a, &se); err != nil {
 					return fmt.Errorf("bmecat/reader: unable to decode ARTICLE after SUPPLIER_AID %q around byte offset %d: %w", lastAID, dec.InputOffset(), err)

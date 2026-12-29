@@ -137,6 +137,9 @@ func (a *v2005Adapter) HandleHeader(h *bmecat2005.Header) error {
 	return a.header.HandleHeader(hdr)
 }
 
+// WantsProducts implements internal.ProductFilter.
+func (a *v2005Adapter) WantsProducts() bool { return a.product != nil }
+
 func (a *v2005Adapter) HandleProduct(p *bmecat2005.Product) error {
 	if a.product == nil {
 		return nil
