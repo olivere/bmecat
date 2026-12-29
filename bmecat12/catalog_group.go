@@ -2,6 +2,29 @@ package bmecat12
 
 import "encoding/xml"
 
+// CatalogGroupSystem is the navigation tree of a new catalog. The group
+// system description follows the CATALOG_STRUCTURE entries in both versions.
+type CatalogGroupSystem struct {
+	XMLName xml.Name `xml:"CATALOG_GROUP_SYSTEM"`
+
+	ID          string          `xml:"GROUP_SYSTEM_ID,omitempty"`
+	Name        string          `xml:"GROUP_SYSTEM_NAME,omitempty"`
+	Groups      []*CatalogGroup `xml:"CATALOG_STRUCTURE"`
+	Description string          `xml:"GROUP_SYSTEM_DESCRIPTION,omitempty"`
+}
+
+// IsBlank reports whether the system has no groups to write.
+func (cs *CatalogGroupSystem) IsBlank() bool {
+	if cs != nil {
+		for _, group := range cs.Groups {
+			if group != nil {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 type CatalogGroup struct {
 	XMLName xml.Name `xml:"CATALOG_STRUCTURE"`
 
@@ -30,6 +53,9 @@ func (cg *CatalogGroup) IsLeaf() bool {
 
 type ArticleToCatalogGroupMap struct {
 	XMLName xml.Name `xml:"ARTICLE_TO_CATALOGGROUP_MAP"`
+
+	// Mode must be "new" or "delete" for product updates. Omit it for a new catalog.
+	Mode string `xml:"mode,attr,omitempty"`
 
 	ArticleID      string `xml:"ART_ID"`
 	CatalogGroupID string `xml:"CATALOG_GROUP_ID"`
