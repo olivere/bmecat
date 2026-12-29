@@ -29,6 +29,12 @@ import (
 // Sending more than one error, or sending the error only after closing the
 // products channel, is a contract violation and may cause the error to be lost.
 //
+// The context passed to Products lives only as long as Writer.Do runs: Do
+// cancels it when it returns, also after a success. Do not use it for anything
+// that must outlive Do. A database transaction begun with it is rolled back
+// unless it is committed before Do returns; begin it with your own context
+// instead, which Do never cancels.
+//
 // This channel contract is the low-level API. Most callers should prefer
 // Writer.WriteFunc, a pull-style producer that keeps the streaming property but
 // removes the channel bookkeeping entirely.
@@ -172,6 +178,9 @@ func (w *Writer) writesCatalogGroupMaps() bool {
 // Do writes the neutral catalog as a BMEcat document of the configured version.
 // It streams products from cw.Products and returns the first error encountered,
 // from the producer or from encoding.
+//
+// Canceling ctx stops the write. Products gets a context derived from ctx,
+// which Do cancels when it returns; see CatalogWriter.
 func (w *Writer) Do(ctx context.Context, cw CatalogWriter) error {
 	// A cancelable context bounds the producer and the conversion bridge: if Do
 	// returns early (e.g. an encoding error), canceling unblocks them so no

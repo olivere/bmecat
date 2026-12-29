@@ -50,6 +50,14 @@ func (t Transaction) dtd() string {
 //
 // Implement Products with the StreamProducts helper to stream products from a
 // pull-style producer and avoid hand-rolling the channel bookkeeping.
+//
+// The context passed to Products lives only as long as Writer.Do runs: Do cancels
+// it when it returns, also after a success. A producer has to select on
+// ctx.Done while it sends, as StreamProducts does, so that it stops when Do ends
+// early, for example on a write error. Do not use this context for anything
+// that must outlive Do. A database transaction begun with it is rolled back
+// unless it is committed before Do returns; begin it with your own context
+// instead, which Do never cancels.
 type CatalogWriter interface {
 	Transaction() Transaction
 	PreviousVersion() int
@@ -158,9 +166,9 @@ func (w *Writer) txEndElement(writer CatalogWriter) xml.EndElement {
 
 // Do writes the BMEcat file.
 //
-// You must pass a context, which can be canceled to stop writing. Do cancels
-// the context it passes to Products when it returns, so a producer that selects
-// on it is never left waiting.
+// You must pass a context, which can be canceled to stop writing. Products gets
+// a context derived from it, which Do cancels when it returns, whether it
+// succeeded or not. See CatalogWriter for what that means for a producer.
 //
 // The products to write are streamed from the CatalogWriter's Products
 // method; once that channel is closed, Do writes the rest of the BMEcat

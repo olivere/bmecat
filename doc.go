@@ -171,6 +171,11 @@ interface requires:
 		return rows.Err()
 	})
 
+Canceling ctx stops a write. A [CatalogWriter] gets a context derived from it,
+which Do cancels when it returns, also after a success, so that a producer never
+keeps waiting for a writer that is gone. Anything that must outlive Do, such as
+a database transaction committed afterwards, belongs on your own context.
+
 As with reading, writing is streaming — each product is converted and encoded as
 it arrives, so even a very large catalog is never held in memory at once — and
 the neutral model carries only the fields the two versions share, so the output
