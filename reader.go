@@ -281,9 +281,10 @@ func versionFromNamespace(ns string) (Version, bool) {
 
 // Do reads the BMEcat file, detecting its version and dispatching to the
 // matching version reader. The handler may implement any combination of
-// HeaderHandler, CatalogGroupHandler, ClassificationGroupHandler,
-// ProductHandler and CompletionHandler. Do returns an error without reading
-// when the handler implements none of them.
+// HeaderHandler, CatalogGroupSystemHandler, CatalogGroupHandler,
+// ClassificationSystemHandler, ClassificationGroupHandler, ProductHandler and
+// CompletionHandler. Do returns an error without reading when the handler
+// implements none of them.
 //
 // Do reads the file twice and calls the handlers in the second pass. When it
 // returns an error, handlers may already have been called for the elements
@@ -291,7 +292,7 @@ func versionFromNamespace(ns string) (Version, bool) {
 // reported before any handler is called.
 func (r *Reader) Do(ctx context.Context, handler any) error {
 	if !isHandler(handler) {
-		return fmt.Errorf("bmecat: handler %T implements none of HeaderHandler, ProductHandler, CatalogGroupHandler, ClassificationGroupHandler or CompletionHandler", handler)
+		return fmt.Errorf("bmecat: handler %T implements none of HeaderHandler, ProductHandler, CatalogGroupSystemHandler, CatalogGroupHandler, ClassificationSystemHandler, ClassificationGroupHandler or CompletionHandler", handler)
 	}
 	version, err := r.DetectVersion()
 	if err != nil {
@@ -320,7 +321,7 @@ func (r *Reader) do12(ctx context.Context, handler any, transaction Transaction)
 	if r.progress != nil {
 		opts = append(opts, bmecat12.WithReaderProgress(bmecat12.ReaderProgress(r.progress)))
 	}
-	return bmecat12.NewReader(r.r, opts...).Do(ctx, newV12Adapter(handler, transaction))
+	return bmecat12.NewReader(r.r, opts...).Do(ctx, newV12Handler(handler, transaction))
 }
 
 func (r *Reader) do2005(ctx context.Context, handler any, transaction Transaction) error {
@@ -333,14 +334,15 @@ func (r *Reader) do2005(ctx context.Context, handler any, transaction Transactio
 	if r.progress != nil {
 		opts = append(opts, bmecat2005.WithReaderProgress(bmecat2005.ReaderProgress(r.progress)))
 	}
-	return bmecat2005.NewReader(r.r, opts...).Do(ctx, newV2005Adapter(handler, transaction))
+	return bmecat2005.NewReader(r.r, opts...).Do(ctx, newV2005Handler(handler, transaction))
 }
 
 // isHandler reports whether handler implements at least one of the neutral
 // handler interfaces that the adapters dispatch to.
 func isHandler(handler any) bool {
 	switch handler.(type) {
-	case HeaderHandler, ProductHandler, CatalogGroupHandler, ClassificationGroupHandler, CompletionHandler:
+	case HeaderHandler, ProductHandler, CatalogGroupSystemHandler, CatalogGroupHandler,
+		ClassificationSystemHandler, ClassificationGroupHandler, CompletionHandler:
 		return true
 	default:
 		return false

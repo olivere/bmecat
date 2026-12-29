@@ -36,7 +36,8 @@ go get github.com/olivere/bmecat
 ## Reading a catalog
 
 Implement the handler interfaces you care about (`HeaderHandler`,
-`ProductHandler`, `CatalogGroupHandler`, `ClassificationGroupHandler`,
+`ProductHandler`, `CatalogGroupSystemHandler`, `CatalogGroupHandler`,
+`ClassificationSystemHandler`, `ClassificationGroupHandler`,
 `CompletionHandler`):
 
 ```go
