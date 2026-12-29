@@ -51,6 +51,11 @@ func (t Transaction) dtd() string {
 // Implement Products with the StreamProducts helper to stream products from a
 // pull-style producer and avoid hand-rolling the channel bookkeeping.
 //
+// An implementation closes the products channel when it has sent everything. To
+// report a failure, it sends the error on the error channel, which must be
+// buffered, before it closes the products channel. It may also close the error
+// channel; that alone does not end the write.
+//
 // The context passed to Products lives only as long as Writer.Do runs: Do cancels
 // it when it returns, also after a success. A producer has to select on
 // ctx.Done while it sends, as StreamProducts does, so that it stops when Do ends
@@ -271,6 +276,13 @@ func (w *Writer) writeProducts(ctx context.Context, writer CatalogWriter) error 
 		select {
 		case p, ok := <-productsCh:
 			if !ok {
+				// The producer may have sent its error just before it closed
+				// the channel.
+				select {
+				case err := <-errCh:
+					return err
+				default:
+				}
 				stop = true
 				break
 			}
@@ -282,7 +294,12 @@ func (w *Writer) writeProducts(ctx context.Context, writer CatalogWriter) error 
 				w.progress(written)
 			}
 		case err := <-errCh:
-			return err
+			if err != nil {
+				return err
+			}
+			// No error, or a closed channel: only productsCh tells when the
+			// producer is done, and it may still hold products.
+			errCh = nil
 		case <-ctx.Done():
 			return ctx.Err()
 		}

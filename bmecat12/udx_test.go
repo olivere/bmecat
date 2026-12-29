@@ -71,3 +71,32 @@ func TestUnmarshalUDX(t *testing.T) {
 		t.Fatalf("want %q, have %q", want, have)
 	}
 }
+
+func TestMarshalUDXNames(t *testing.T) {
+	for name, valid := range map[string]bool{
+		"":                        true,
+		"1ST-FIELD":               true,
+		"GRÖSSE":                  true,
+		"A B":                     false,
+		"A><ARTICLE></ARTICLE><X": false,
+		"A/":                      false,
+	} {
+		for _, raw := range []bool{false, true} {
+			udx := &UserDefinedExtensions{Fields: UserDefinedExtensionFields{{Name: name, Value: "a\nb", Raw: raw}}}
+			out, err := xml.Marshal(udx)
+			if !valid {
+				if err == nil {
+					t.Errorf("%q, raw %v: want an error, have %s", name, raw, out)
+				}
+				continue
+			}
+			if err != nil {
+				t.Errorf("%q, raw %v: %v", name, raw, err)
+			}
+			want := "<USER_DEFINED_EXTENSIONS><UDX." + name + ">a\nb</UDX." + name + "></USER_DEFINED_EXTENSIONS>"
+			if string(out) != want {
+				t.Errorf("%q, raw %v: want %s, have %s", name, raw, want, out)
+			}
+		}
+	}
+}

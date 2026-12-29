@@ -47,6 +47,11 @@ func (t Transaction) dtd() string {
 // Implement Articles with the StreamArticles helper to stream articles from a
 // pull-style producer and avoid hand-rolling the channel bookkeeping.
 //
+// An implementation closes the articles channel when it has sent everything. To
+// report a failure, it sends the error on the error channel, which must be
+// buffered, before it closes the articles channel. It may also close the error
+// channel; that alone does not end the write.
+//
 // The context passed to Articles lives only as long as Writer.Do runs: Do cancels
 // it when it returns, also after a success. A producer has to select on
 // ctx.Done while it sends, as StreamArticles does, so that it stops when Do ends
@@ -279,6 +284,13 @@ func (w *Writer) writeArticles(ctx context.Context, writer CatalogWriter) error 
 		select {
 		case a, ok := <-articlesCh:
 			if !ok {
+				// The producer may have sent its error just before it closed
+				// the channel.
+				select {
+				case err := <-errCh:
+					return err
+				default:
+				}
 				stop = true
 				break
 			}
@@ -290,7 +302,12 @@ func (w *Writer) writeArticles(ctx context.Context, writer CatalogWriter) error 
 				w.progress(written)
 			}
 		case err := <-errCh:
-			return err
+			if err != nil {
+				return err
+			}
+			// No error, or a closed channel: only articlesCh tells when the
+			// producer is done, and it may still hold articles.
+			errCh = nil
 		case <-ctx.Done():
 			return ctx.Err()
 		}

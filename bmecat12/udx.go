@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"io"
 	"strings"
+
+	"github.com/olivere/bmecat/internal"
 )
 
 // UserDefinedExtensions allows to specify additional data.
@@ -32,28 +34,35 @@ type UserDefinedExtensionField struct {
 	Raw      bool   `xml:"-"` // true to marshal Value as raw XML, i.e. not escape it
 }
 
-// MarshalXML encodes the contents of the UserDefinedExtensions struct.
+// MarshalXML encodes the contents of the UserDefinedExtensions struct. It fails
+// when a field name does not make a valid XML element name.
 func (x *UserDefinedExtensions) MarshalXML(e *xml.Encoder, start xml.StartElement) error {
-	e.EncodeToken(xml.StartElement{Name: xml.Name{Local: "USER_DEFINED_EXTENSIONS"}})
+	root := xml.StartElement{Name: xml.Name{Local: "USER_DEFINED_EXTENSIONS"}}
+	if err := e.EncodeToken(root); err != nil {
+		return err
+	}
 	for _, field := range x.Fields {
-		local := fmt.Sprintf("UDX.%s", field.Name)
+		if !internal.IsNameSuffix(field.Name) {
+			return fmt.Errorf("invalid UDX field name %q", field.Name)
+		}
+		name := xml.StartElement{Name: xml.Name{Local: "UDX." + field.Name}}
 		if field.Raw {
 			// Directly inject the Raw field contents into the XML element
 			raw := struct {
 				Value string `xml:",innerxml"`
-			}{
-				Value: field.Value,
+			}{field.Value}
+			if err := e.EncodeElement(raw, name); err != nil {
+				return err
 			}
-			e.EncodeElement(raw, xml.StartElement{Name: xml.Name{Local: local}})
-
-		} else {
-			e.EncodeToken(xml.StartElement{Name: xml.Name{Local: local}})
-			e.EncodeToken(xml.CharData([]byte(field.Value)))
-			e.EncodeToken(xml.EndElement{Name: xml.Name{Local: local}})
+			continue
+		}
+		for _, t := range []xml.Token{name, xml.CharData(field.Value), name.End()} {
+			if err := e.EncodeToken(t); err != nil {
+				return err
+			}
 		}
 	}
-	e.EncodeToken(xml.EndElement{Name: xml.Name{Local: "USER_DEFINED_EXTENSIONS"}})
-	return nil
+	return e.EncodeToken(root.End())
 }
 
 // UnmarshalXML decodes the contents of the UserDefinedExtensions struct.

@@ -82,8 +82,9 @@ func (c *v2005CatalogWriter) Products(ctx context.Context) (<-chan *bmecat2005.P
 					errc <- err
 					return
 				}
-				close(out)
-				return
+				// No error, or a closed channel: only src tells when the
+				// producer is done, and it may still hold products.
+				srcErr = nil
 			case p, ok := <-src:
 				if !ok {
 					// The product channel closed. A producer that closes it via

@@ -238,7 +238,8 @@ type TypedValue struct {
 
 // UDXField is a single user-defined extension, the version-neutral view of a
 // USER_DEFINED_EXTENSIONS child element. Name is the field name without the
-// "UDX." prefix (e.g. "SYSTEM.CUSTOM_FIELD1").
+// "UDX." prefix (e.g. "SYSTEM.CUSTOM_FIELD1"). The Writer rejects a name with
+// characters an XML element name cannot have.
 type UDXField struct {
 	Name  string
 	Value string
