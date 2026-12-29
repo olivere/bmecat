@@ -25,7 +25,19 @@ and character encodings.
 
 ## Requirements
 
-Go 1.27.3 or later.
+Go 1.26.0 or later.
+
+As is common for libraries, the `go` line in `go.mod` names the oldest Go
+version bmecat supports, not the newest:
+
+- It is a [hard minimum](https://go.dev/ref/mod#go-mod-file-go): older
+  toolchains refuse to build the module.
+- It starts at the older of the two major releases the Go team
+  [supports](https://go.dev/doc/devel/release), and rises only when bmecat
+  needs a newer Go version, for example for a language feature, a dependency or
+  a Go bug that affects it.
+- It does not enforce security fixes. Those come with the Go version you build
+  your program with, so use its latest patch release.
 
 ## Installation
 

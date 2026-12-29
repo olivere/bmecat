@@ -9,18 +9,22 @@ permissions:
 
 jobs:
   test:
-    name: Test
-    # The go directive in go.mod tracks the latest Go release, and setup-go
-    # pins GOTOOLCHAIN=local, so an oldstable job cannot build the module.
-    # Widen this back into a matrix if go.mod ever drops below stable.
+    name: Test (Go ${{ matrix.go }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # The minimum from the go line in go.mod, and the latest release.
+        # setup-go pins GOTOOLCHAIN=local, so the first job fails if go.mod
+        # rises above it.
+        go: ["1.26.0", stable]
     steps:
       - name: Checkout
         uses: actions/checkout@v7
       - name: Set up Go
         uses: actions/setup-go@v7
         with:
-          go-version: stable
+          go-version: ${{ matrix.go }}
       - name: Build
         run: go build ./...
       - name: Test
