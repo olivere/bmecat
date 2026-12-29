@@ -127,8 +127,19 @@ if err != nil {
 }
 ```
 
-The neutral model carries the fields the two versions share. The writer does
-not emit catalog groups yet ([#42](https://github.com/olivere/bmecat/issues/42)).
+The neutral model carries the fields the two versions share.
+
+To write catalog groups, pass the tree with `WithCatalogGroupSystem` and set
+`CatalogGroupIDs` on each product. The writer puts the tree before the products
+and the mappings behind them:
+
+```go
+tree := &bmecat.CatalogGroupSystem{Groups: []*bmecat.CatalogGroup{
+	{Type: "root", ID: "1", Name: bmecat.Localized("All")},
+	{Type: "leaf", ID: "2", Name: bmecat.Localized("Tools"), ParentID: new("1")},
+}}
+w := bmecat.NewWriter(&buf, bmecat.WithCatalogGroupSystem(tree))
+```
 
 ## Version-specific packages
 

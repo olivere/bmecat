@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"testing"
 
@@ -118,5 +119,45 @@ func TestStreamProductsContextCancel(t *testing.T) {
 
 	if err := bmecat2005.NewWriter(&bytes.Buffer{}).Do(ctx, cw); err == nil {
 		t.Fatal("want error from canceled context, got nil")
+	}
+}
+
+// ctxCatalog hands the context it gets from Do to the test.
+type ctxCatalog struct {
+	funcCatalog
+	ctx *context.Context
+}
+
+func (c ctxCatalog) Products(ctx context.Context) (<-chan *bmecat2005.Product, <-chan error) {
+	*c.ctx = ctx
+	out := make(chan *bmecat2005.Product, 1)
+	out <- &bmecat2005.Product{SupplierPID: "A"}
+	close(out)
+	return out, nil
+}
+
+// TestWriterCancelsProducerContext checks that Do cancels the context of the
+// producer when it returns, after a success and after an error, and leaves the
+// caller's context alone.
+func TestWriterCancelsProducerContext(t *testing.T) {
+	boom := errors.New("boom")
+	for _, wantErr := range []error{nil, boom} {
+		var producer context.Context
+		w := bmecat2005.NewWriter(io.Discard, bmecat2005.WithCatalogGroupMappings(func(func(*bmecat2005.ProductToCatalogGroupMap) error) error {
+			if err := producer.Err(); err != nil {
+				t.Errorf("context canceled while Do still runs: %v", err)
+			}
+			return wantErr
+		}))
+		ctx := t.Context()
+		if err := w.Do(ctx, ctxCatalog{ctx: &producer}); !errors.Is(err, wantErr) {
+			t.Fatalf("Do = %v, want %v", err, wantErr)
+		}
+		if producer.Err() == nil {
+			t.Errorf("Do returned %v without canceling the producer's context", wantErr)
+		}
+		if err := ctx.Err(); err != nil {
+			t.Errorf("Do canceled the caller's context: %v", err)
+		}
 	}
 }

@@ -171,6 +171,11 @@ interface requires:
 		return rows.Err()
 	})
 
+Canceling ctx stops a write. A [CatalogWriter] gets a context derived from it,
+which Do cancels when it returns, also after a success, so that a producer never
+keeps waiting for a writer that is gone. Anything that must outlive Do, such as
+a database transaction committed afterwards, belongs on your own context.
+
 As with reading, writing is streaming — each product is converted and encoded as
 it arrives, so even a very large catalog is never held in memory at once — and
 the neutral model carries only the fields the two versions share, so the output
@@ -181,8 +186,17 @@ selects an update transaction instead. Data that is bounded and known up front
 is given as configuration rather than streamed: [WithClassificationSystem] emits
 a CLASSIFICATION_SYSTEM (such as an eCl@ss tree) before the products of a new
 catalog. [WithProgress] reports the number of products written so far after
-each one. The writer does not emit CATALOG_GROUP_SYSTEM or the product-to-group
-maps yet, so [Product.CatalogGroupIDs] is read but not written.
+each one.
+
+[WithCatalogGroupSystem] emits the CATALOG_GROUP_SYSTEM, the navigation tree, of
+a new catalog. A product joins a group of the tree by its ID in
+[Product.CatalogGroupIDs], the same field the reader sets. BMEcat stores these
+mappings behind the last product, so the writer remembers them while the
+products stream through, which takes some 20 MiB for a million products. In a
+product update, CatalogGroupIDs adds mappings and
+[Product.RemovedCatalogGroupIDs] deletes them; an update carries no tree. To
+stream mappings from another source, use WithCatalogGroupMappings of the
+bmecat12 and bmecat2005 packages.
 
 Callers that need raw, version-specific fidelity (including 2005-only fields
 such as PRODUCT_LOGISTIC_DETAILS, or writing version-specific elements) can use

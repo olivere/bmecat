@@ -27,6 +27,7 @@ type v12CatalogWriter struct {
 	prevVersion    int
 	neutral        CatalogWriter
 	classification *ClassificationSystem
+	maps           *mappingLog // nil when the document carries no mappings
 }
 
 func (c *v12CatalogWriter) Transaction() bmecat12.Transaction { return c.tx }
@@ -101,6 +102,7 @@ func (c *v12CatalogWriter) Articles(ctx context.Context) (<-chan *bmecat12.Artic
 				if p == nil {
 					continue
 				}
+				c.maps.add(p)
 				select {
 				case out <- neutralProductToV12(p, c.Language()):
 				case <-ctx.Done():
@@ -152,6 +154,46 @@ func neutralClassificationSystemToV12(cs *ClassificationSystem, lang string) *bm
 			Name:        mlToV12(g.Name, lang),
 			Description: mlToV12(g.Description, lang),
 			ParentID:    g.ParentID,
+			Level:       g.Level,
+			Synonyms:    neutralSynonymsToV12(g.Synonyms, lang),
+		})
+	}
+	return out
+}
+
+func neutralSynonymsToV12(in LocalizedStrings, lang string) bmecat12.ClassificationGroupSynonyms {
+	var out bmecat12.ClassificationGroupSynonyms
+	for _, value := range mlSliceToV12(in, lang) {
+		out = append(out, bmecat12.ClassificationGroupSynonym{Value: value})
+	}
+	return out
+}
+
+// neutralCatalogGroupSystemToV12 converts the neutral catalog group system to
+// the bmecat12 type. It returns nil for a nil or blank system.
+func neutralCatalogGroupSystemToV12(cs *CatalogGroupSystem, lang string) *bmecat12.CatalogGroupSystem {
+	if cs.IsBlank() {
+		return nil
+	}
+	out := &bmecat12.CatalogGroupSystem{
+		ID:          cs.ID,
+		Name:        mlToV12(cs.Name, lang),
+		Description: mlToV12(cs.Description, lang),
+	}
+	for _, g := range cs.Groups {
+		if g == nil {
+			continue
+		}
+		out.Groups = append(out.Groups, &bmecat12.CatalogGroup{
+			Type:        g.Type,
+			ID:          g.ID,
+			Name:        mlToV12(g.Name, lang),
+			Description: mlToV12(g.Description, lang),
+			ParentID:    g.ParentID,
+			Order:       g.Order,
+			MimeInfo:    neutralMimesToV12(g.Mimes, lang),
+			UDX:         neutralUDXToV12(g.UDX),
+			Keywords:    mlSliceToV12(g.Keywords, lang),
 		})
 	}
 	return out

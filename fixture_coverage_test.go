@@ -17,12 +17,12 @@ var roundTripLosses = map[bmecat.Version]map[string]string{
 	bmecat.Version12: {
 		"QuantityMax":            "BMEcat 1.2 has no QUANTITY_MAX",
 		"PIDs":                   "BMEcat 1.2 has no typed INTERNATIONAL_PID; GTIN is written as EAN",
-		"CatalogGroupIDs":        "the writer emits no ARTICLE_TO_CATALOGGROUP_MAP yet (#42)",
-		"RemovedCatalogGroupIDs": "the writer emits no catalog group mappings yet (#42)",
+		"CatalogGroupIDs":        "a new catalog without a tree carries no mappings",
+		"RemovedCatalogGroupIDs": "only a product update removes mappings",
 	},
 	bmecat.Version2005: {
-		"CatalogGroupIDs":        "the writer emits no PRODUCT_TO_CATALOGGROUP_MAP yet (#42)",
-		"RemovedCatalogGroupIDs": "the writer emits no catalog group mappings yet (#42)",
+		"CatalogGroupIDs":        "a new catalog without a tree carries no mappings",
+		"RemovedCatalogGroupIDs": "only a product update removes mappings",
 	},
 }
 
@@ -52,7 +52,7 @@ var readerOnlyHeaderFields = []string{
 	"Header.NumberOfClassificationGroups",
 }
 
-// TestFixturesSetEveryField fails when fullProduct or fullHeader leaves an
+// TestFixturesSetEveryField fails when one of the full fixtures leaves an
 // exported field unset. The round-trip tests compare these fixtures after a
 // write and read, so a field added to the neutral model must be added to the
 // fixture, and then fails the round trip until every converter carries it.
@@ -60,6 +60,8 @@ func TestFixturesSetEveryField(t *testing.T) {
 	var unset []string
 	collectUnset(reflect.ValueOf(fullProduct()).Elem(), "Product", &unset)
 	collectUnset(reflect.ValueOf(fullHeader()).Elem(), "Header", &unset)
+	collectUnset(reflect.ValueOf(fullCatalogGroupSystem()).Elem(), "CatalogGroupSystem", &unset)
+	collectUnset(reflect.ValueOf(fullClassificationGroup()).Elem(), "ClassificationGroup", &unset)
 	unset = slices.DeleteFunc(unset, func(path string) bool {
 		return slices.Contains(readerOnlyHeaderFields, path)
 	})

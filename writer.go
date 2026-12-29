@@ -29,6 +29,12 @@ import (
 // Sending more than one error, or sending the error only after closing the
 // products channel, is a contract violation and may cause the error to be lost.
 //
+// The context passed to Products lives only as long as Writer.Do runs: Do
+// cancels it when it returns, also after a success. Do not use it for anything
+// that must outlive Do. A database transaction begun with it is rolled back
+// unless it is committed before Do returns; begin it with your own context
+// instead, which Do never cancels.
+//
 // This channel contract is the low-level API. Most callers should prefer
 // Writer.WriteFunc, a pull-style producer that keeps the streaming property but
 // removes the channel bookkeeping entirely.
@@ -49,8 +55,13 @@ type CatalogWriter interface {
 // Because the neutral model exposes only the fields 1.2 and 2005 have in common,
 // the output carries those common fields; version-specific fidelity (e.g. 2005
 // PRODUCT_LOGISTIC_DETAILS) requires the bmecat12 / bmecat2005 packages
-// directly. The writer also does not emit catalog-group mappings, mirroring the
-// version writers, which do not write them either.
+// directly.
+//
+// Catalog groups come from two places: WithCatalogGroupSystem sets the tree,
+// and Product.CatalogGroupIDs links a product to its groups. BMEcat stores
+// these links behind the last product, so the writer remembers them while the
+// products stream through: the product ID and a few bytes per group, some
+// 20 MiB for a million products. Products without groups take nothing.
 type Writer struct {
 	w              io.Writer
 	version        Version
@@ -58,13 +69,14 @@ type Writer struct {
 	prevVersion    int
 	indent         string
 	classification *ClassificationSystem
+	catalogGroups  *CatalogGroupSystem
 	progress       WriteProgress
 }
 
 // NewWriter creates a Writer over w. By default it emits BMEcat 1.2 with a
 // T_NEW_CATALOG transaction and two-space indentation; override with
 // WithVersion, WithTransaction, WithPreviousVersion, WithIndent,
-// WithClassificationSystem and WithProgress.
+// WithClassificationSystem, WithCatalogGroupSystem and WithProgress.
 func NewWriter(w io.Writer, options ...WriterOption) *Writer {
 	writer := &Writer{
 		w:           w,
@@ -137,9 +149,38 @@ func WithClassificationSystem(cs *ClassificationSystem) WriterOption {
 	}
 }
 
+// WithCatalogGroupSystem sets the CATALOG_GROUP_SYSTEM, the navigation tree
+// that Product.CatalogGroupIDs refers to. The writer emits it before the
+// products of a NewCatalog transaction, and the product-to-group mappings
+// behind them. An update carries no tree. A nil or blank (no groups) system is
+// omitted, and so are then the mappings of a new catalog, which would point
+// nowhere.
+func WithCatalogGroupSystem(cs *CatalogGroupSystem) WriterOption {
+	return func(w *Writer) {
+		w.catalogGroups = cs
+	}
+}
+
+// writesCatalogGroupMaps reports whether the document carries the mappings of
+// the products: in a new catalog only next to the tree, in a product update
+// always, in a price update never.
+func (w *Writer) writesCatalogGroupMaps() bool {
+	switch w.transaction {
+	case UpdateProducts:
+		return true
+	case UpdatePrices:
+		return false
+	default:
+		return !w.catalogGroups.IsBlank()
+	}
+}
+
 // Do writes the neutral catalog as a BMEcat document of the configured version.
 // It streams products from cw.Products and returns the first error encountered,
 // from the producer or from encoding.
+//
+// Canceling ctx stops the write. Products gets a context derived from ctx,
+// which Do cancels when it returns; see CatalogWriter.
 func (w *Writer) Do(ctx context.Context, cw CatalogWriter) error {
 	// A cancelable context bounds the producer and the conversion bridge: if Do
 	// returns early (e.g. an encoding error), canceling unblocks them so no
@@ -227,6 +268,16 @@ func (w *Writer) writeV12(ctx context.Context, cw CatalogWriter) error {
 		classification: w.classification,
 	}
 	opts := []bmecat12.WriterOption{bmecat12.WithIndent(w.indent)}
+	if w.writesCatalogGroupMaps() {
+		adapter.maps = newMappingLog(w.transaction)
+		opts = append(opts,
+			bmecat12.WithCatalogGroupSystem(neutralCatalogGroupSystemToV12(w.catalogGroups, adapter.Language())),
+			bmecat12.WithCatalogGroupMappings(func(yield func(*bmecat12.ArticleToCatalogGroupMap) error) error {
+				return adapter.maps.each(func(product, group, mode string) error {
+					return yield(&bmecat12.ArticleToCatalogGroupMap{Mode: mode, ArticleID: product, CatalogGroupID: group})
+				})
+			}))
+	}
 	if w.progress != nil {
 		opts = append(opts, bmecat12.WithProgress(bmecat12.WriteProgress(w.progress)))
 	}
@@ -241,6 +292,16 @@ func (w *Writer) writeV2005(ctx context.Context, cw CatalogWriter) error {
 		classification: w.classification,
 	}
 	opts := []bmecat2005.WriterOption{bmecat2005.WithIndent(w.indent)}
+	if w.writesCatalogGroupMaps() {
+		adapter.maps = newMappingLog(w.transaction)
+		opts = append(opts,
+			bmecat2005.WithCatalogGroupSystem(neutralCatalogGroupSystemToV2005(w.catalogGroups)),
+			bmecat2005.WithCatalogGroupMappings(func(yield func(*bmecat2005.ProductToCatalogGroupMap) error) error {
+				return adapter.maps.each(func(product, group, mode string) error {
+					return yield(&bmecat2005.ProductToCatalogGroupMap{Mode: mode, ProductID: product, CatalogGroupID: group})
+				})
+			}))
+	}
 	if w.progress != nil {
 		opts = append(opts, bmecat2005.WithProgress(bmecat2005.WriteProgress(w.progress)))
 	}

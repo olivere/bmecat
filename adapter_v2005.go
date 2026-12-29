@@ -70,6 +70,9 @@ func (a *v2005Adapter) HandleCatalogGroup(cg *bmecat2005.CatalogGroup) error {
 		Description: localizedFromV2005(cg.Description),
 		ParentID:    cg.ParentID,
 		Order:       cg.Order,
+		Mimes:       convertV2005Mimes(cg.MimeInfo),
+		UDX:         convertV2005UDX(cg.UDX),
+		Keywords:    localizedFromV2005(cg.Keywords),
 	})
 }
 
@@ -83,6 +86,8 @@ func (a *v2005Adapter) HandleClassificationGroup(cg *bmecat2005.ClassificationGr
 		Name:        localizedFromV2005(cg.Name),
 		Description: localizedFromV2005(cg.Description),
 		ParentID:    cg.ParentID,
+		Level:       cg.Level,
+		Synonyms:    convertV2005Synonyms(cg.Synonyms),
 	})
 }
 
@@ -194,17 +199,7 @@ func convertV2005Product(p *bmecat2005.Product) *Product {
 		out.PriceDetails = append(out.PriceDetails, npd)
 		out.Prices = append(out.Prices, npd.Prices...)
 	}
-	if mi := p.MimeInfo; mi != nil {
-		for _, m := range mi.Mimes {
-			out.Mimes = append(out.Mimes, &Mime{
-				Type:    m.Type,
-				Source:  localizedFromV2005(m.Source),
-				Descr:   localizedFromV2005(m.Descr),
-				Purpose: m.Purpose,
-				Order:   m.Order,
-			})
-		}
-	}
+	out.Mimes = convertV2005Mimes(p.MimeInfo)
 	return out
 }
 
@@ -334,6 +329,31 @@ func convertV2005UDX(udx *bmecat2005.UserDefinedExtensions) []*UDXField {
 		if f != nil {
 			out = append(out, &UDXField{Name: f.Name, Value: f.Value})
 		}
+	}
+	return out
+}
+
+func convertV2005Mimes(mi *bmecat2005.MimeInfo) []*Mime {
+	if mi == nil {
+		return nil
+	}
+	var out []*Mime
+	for _, m := range mi.Mimes {
+		out = append(out, &Mime{
+			Type:    m.Type,
+			Source:  localizedFromV2005(m.Source),
+			Descr:   localizedFromV2005(m.Descr),
+			Purpose: m.Purpose,
+			Order:   m.Order,
+		})
+	}
+	return out
+}
+
+func convertV2005Synonyms(in bmecat2005.ClassificationGroupSynonyms) LocalizedStrings {
+	var out LocalizedStrings
+	for _, s := range in {
+		out = append(out, localizedFromV2005(s.Value)...)
 	}
 	return out
 }
