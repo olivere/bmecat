@@ -57,6 +57,15 @@ type ProductHandler interface {
 	HandleProduct(*Product) error
 }
 
+// CatalogGroupMappingHandler, if implemented by a handler, is called for each
+// PRODUCT_TO_CATALOGGROUP_MAP whose product the Reader did not find before it in the
+// document. An update can move a product between groups without repeating it.
+// The mappings of the products in the document are in Product.CatalogGroupIDs and
+// Product.RemovedCatalogGroupIDs instead.
+type CatalogGroupMappingHandler interface {
+	HandleCatalogGroupMapping(*ProductToCatalogGroupMap) error
+}
+
 // CompletionHandler, if implemented by a handler, is called once when
 // the Reader is done parsing the BMEcat document, also when HandleHeader
 // stopped it with io.EOF. It is not called when Do returns an error.
@@ -199,8 +208,8 @@ func WithMaxCatalogGroupMapBytes(n int64) ReaderOption {
 //
 // The handler may implement any combination of HeaderHandler,
 // CatalogGroupSystemHandler, CatalogGroupHandler, ClassificationSystemHandler,
-// ClassificationGroupHandler, ProductHandler and CompletionHandler; only the
-// implemented callbacks are invoked.
+// ClassificationGroupHandler, ProductHandler, CatalogGroupMappingHandler and
+// CompletionHandler; only the implemented callbacks are invoked.
 //
 // Do reads the file twice: the first pass counts the elements and collects the
 // catalog group mappings, the second calls the handlers. When Do returns an
@@ -219,6 +228,7 @@ func (r *Reader) Do(ctx context.Context, handler any) error {
 		ClassifGroup  ClassificationGroupHandler
 		Product       ProductHandler
 		Complete      CompletionHandler
+		Mapping       CatalogGroupMappingHandler
 	}
 	if f, ok := handler.(HeaderHandler); ok {
 		h.Header = f
@@ -237,6 +247,9 @@ func (r *Reader) Do(ctx context.Context, handler any) error {
 	}
 	if f, ok := handler.(ProductHandler); ok {
 		h.Product = f
+	}
+	if f, ok := handler.(CatalogGroupMappingHandler); ok {
+		h.Mapping = f
 	}
 	if f, ok := handler.(CompletionHandler); ok {
 		h.Complete = f
@@ -403,6 +416,24 @@ func (r *Reader) Do(ctx context.Context, handler any) error {
 					}
 				}
 				lastPID = p.SupplierPID
+				if h.Mapping != nil {
+					groups.SetFound(p.SupplierPID)
+					removed.SetFound(p.SupplierPID)
+				}
+			case "PRODUCT_TO_CATALOGGROUP_MAP":
+				if h.Mapping == nil {
+					break
+				}
+				var m ProductToCatalogGroupMap
+				if err := dec.DecodeElement(&m, &se); err != nil {
+					return fmt.Errorf("bmecat/reader: unable to decode PRODUCT_TO_CATALOGGROUP_MAP around byte offset %d: %w", dec.InputOffset(), err)
+				}
+				if groups.Found(m.ProductID) || removed.Found(m.ProductID) {
+					break
+				}
+				if err := h.Mapping.HandleCatalogGroupMapping(&m); err != nil {
+					return fmt.Errorf("bmecat/reader: handler for PRODUCT_TO_CATALOGGROUP_MAP of %q returned an error around byte offset %d: %w", m.ProductID, dec.InputOffset(), err)
+				}
 			}
 		}
 		if r.progress != nil && time.Since(reported) >= time.Second {

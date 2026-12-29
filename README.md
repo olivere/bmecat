@@ -38,7 +38,7 @@ go get github.com/olivere/bmecat
 Implement the handler interfaces you care about (`HeaderHandler`,
 `ProductHandler`, `CatalogGroupSystemHandler`, `CatalogGroupHandler`,
 `ClassificationSystemHandler`, `ClassificationGroupHandler`,
-`CompletionHandler`):
+`CatalogGroupMappingHandler`, `CompletionHandler`):
 
 ```go
 // catalogPrinter implements the neutral handler interfaces it cares about.

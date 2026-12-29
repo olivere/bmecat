@@ -43,6 +43,15 @@ type ProductHandler interface {
 	HandleProduct(*Product) error
 }
 
+// CatalogGroupMappingHandler is called for each product-to-group mapping whose
+// product the Reader did not find before it in the document. An update can move
+// a product between groups without repeating it. The mappings of the products in
+// the document are in Product.CatalogGroupIDs and
+// Product.RemovedCatalogGroupIDs instead.
+type CatalogGroupMappingHandler interface {
+	HandleCatalogGroupMapping(*CatalogGroupMapping) error
+}
+
 // CompletionHandler is called once when the Reader is done parsing, also when
 // HandleHeader stopped it with io.EOF. It is not called when Reader.Do returns
 // an error.

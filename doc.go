@@ -15,8 +15,8 @@ version-neutral types in this package. A caller implements the handler
 interfaces it cares about ([HeaderHandler], [ProductHandler],
 [CatalogGroupSystemHandler], [CatalogGroupHandler],
 [ClassificationSystemHandler], [ClassificationGroupHandler],
-[CompletionHandler]) once, and ingests 1.2 and 2005 catalogs through the same
-code path:
+[CatalogGroupMappingHandler], [CompletionHandler]) once, and ingests 1.2 and
+2005 catalogs through the same code path:
 
 	r := bmecat.NewReader(file)
 	err := r.Do(ctx, handler)
@@ -202,9 +202,10 @@ a new catalog. A product joins a group of the tree by its ID in
 mappings behind the last product, so the writer remembers them while the
 products stream through, which takes some 20 MiB for a million products. In a
 product update, CatalogGroupIDs adds mappings and
-[Product.RemovedCatalogGroupIDs] deletes them; an update carries no tree. To
-stream mappings from another source, use WithCatalogGroupMappings of the
-bmecat12 and bmecat2005 packages.
+[Product.RemovedCatalogGroupIDs] deletes them; an update carries no tree.
+[WithCatalogGroupMappings] adds mappings of products the document does not
+contain, and a [CatalogGroupMappingHandler] reads them, so an update can move a
+product between groups without repeating it.
 
 Callers that need raw, version-specific fidelity (including 2005-only fields
 such as PRODUCT_LOGISTIC_DETAILS, or writing version-specific elements) can use

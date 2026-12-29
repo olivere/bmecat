@@ -31,7 +31,10 @@ type GroupMap struct {
 // productGroups holds the groups of one product. The pair set refers to the
 // product by this pointer, so the map key is the only copy of a product ID
 // the GroupMap keeps, however many groups the product has.
-type productGroups struct{ groups []string }
+type productGroups struct {
+	groups []string
+	found  bool // whether the document has the product
+}
 
 type groupPair struct {
 	product *productGroups
@@ -88,6 +91,19 @@ func (m *GroupMap) Groups(product string) []string {
 		return p.groups
 	}
 	return nil
+}
+
+// SetFound records that the document has the product.
+func (m *GroupMap) SetFound(product string) {
+	if p, ok := m.products[product]; ok {
+		p.found = true
+	}
+}
+
+// Found reports whether SetFound was called for a product with groups.
+func (m *GroupMap) Found(product string) bool {
+	p, ok := m.products[product]
+	return ok && p.found
 }
 
 // Len returns the number of products with at least one group.

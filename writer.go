@@ -70,13 +70,15 @@ type Writer struct {
 	indent         string
 	classification *ClassificationSystem
 	catalogGroups  *CatalogGroupSystem
+	mappings       func(yield func(*CatalogGroupMapping) error) error
 	progress       WriteProgress
 }
 
 // NewWriter creates a Writer over w. By default it emits BMEcat 1.2 with a
 // T_NEW_CATALOG transaction and two-space indentation; override with
 // WithVersion, WithTransaction, WithPreviousVersion, WithIndent,
-// WithClassificationSystem, WithCatalogGroupSystem and WithProgress.
+// WithClassificationSystem, WithCatalogGroupSystem, WithCatalogGroupMappings
+// and WithProgress.
 func NewWriter(w io.Writer, options ...WriterOption) *Writer {
 	writer := &Writer{
 		w:           w,
@@ -159,6 +161,48 @@ func WithCatalogGroupSystem(cs *CatalogGroupSystem) WriterOption {
 	return func(w *Writer) {
 		w.catalogGroups = cs
 	}
+}
+
+// WithCatalogGroupMappings sets the producer of product-to-group mappings for
+// products the document does not contain, so that an update can move a product
+// between groups without repeating it. For the products in the document, use
+// Product.CatalogGroupIDs and Product.RemovedCatalogGroupIDs:
+//
+//	bmecat.WithCatalogGroupMappings(func(yield func(*bmecat.CatalogGroupMapping) error) error {
+//		for _, m := range moved {
+//			if err := yield(&bmecat.CatalogGroupMapping{ProductID: m.Product, CatalogGroupID: m.From, Mode: "delete"}); err != nil {
+//				return err
+//			}
+//			if err := yield(&bmecat.CatalogGroupMapping{ProductID: m.Product, CatalogGroupID: m.To}); err != nil {
+//				return err
+//			}
+//		}
+//		return nil
+//	})
+//
+// The writer calls produce once, behind the last product and its mappings, and
+// writes each mapping as it is yielded. An error from produce stops the write
+// and is returned. A nil mapping is skipped. As for the products, a new catalog
+// has mappings only together with a tree (see WithCatalogGroupSystem) and a
+// price update has none; produce is not called then. BMEcat requires at least
+// one product in every document, which the writer does not check.
+func WithCatalogGroupMappings(produce func(yield func(*CatalogGroupMapping) error) error) WriterOption {
+	return func(w *Writer) {
+		w.mappings = produce
+	}
+}
+
+// eachMapping calls f for every mapping of WithCatalogGroupMappings.
+func (w *Writer) eachMapping(f func(product, group, mode string) error) error {
+	if w.mappings == nil {
+		return nil
+	}
+	return w.mappings(func(m *CatalogGroupMapping) error {
+		if m == nil {
+			return nil
+		}
+		return f(m.ProductID, m.CatalogGroupID, m.Mode)
+	})
 }
 
 // writesCatalogGroupMaps reports whether the document carries the mappings of
@@ -273,9 +317,13 @@ func (w *Writer) writeV12(ctx context.Context, cw CatalogWriter) error {
 		opts = append(opts,
 			bmecat12.WithCatalogGroupSystem(neutralCatalogGroupSystemToV12(w.catalogGroups, adapter.Language())),
 			bmecat12.WithCatalogGroupMappings(func(yield func(*bmecat12.ArticleToCatalogGroupMap) error) error {
-				return adapter.maps.each(func(product, group, mode string) error {
+				write := func(product, group, mode string) error {
 					return yield(&bmecat12.ArticleToCatalogGroupMap{Mode: mode, ArticleID: product, CatalogGroupID: group})
-				})
+				}
+				if err := adapter.maps.each(write); err != nil {
+					return err
+				}
+				return w.eachMapping(write)
 			}))
 	}
 	if w.progress != nil {
@@ -297,9 +345,13 @@ func (w *Writer) writeV2005(ctx context.Context, cw CatalogWriter) error {
 		opts = append(opts,
 			bmecat2005.WithCatalogGroupSystem(neutralCatalogGroupSystemToV2005(w.catalogGroups)),
 			bmecat2005.WithCatalogGroupMappings(func(yield func(*bmecat2005.ProductToCatalogGroupMap) error) error {
-				return adapter.maps.each(func(product, group, mode string) error {
+				write := func(product, group, mode string) error {
 					return yield(&bmecat2005.ProductToCatalogGroupMap{Mode: mode, ProductID: product, CatalogGroupID: group})
-				})
+				}
+				if err := adapter.maps.each(write); err != nil {
+					return err
+				}
+				return w.eachMapping(write)
 			}))
 	}
 	if w.progress != nil {
