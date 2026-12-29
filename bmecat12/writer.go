@@ -60,6 +60,9 @@ type Writer struct {
 	progress WriteProgress
 	enc      *xml.Encoder
 
+	catalogGroupSystem *CatalogGroupSystem
+	catalogGroupMaps   []*ArticleToCatalogGroupMap
+
 	// indent setting for the writer.
 	indent string
 }
@@ -82,6 +85,21 @@ type WriterOption func(*Writer)
 func WithIndent(indent string) WriterOption {
 	return func(w *Writer) {
 		w.indent = indent
+	}
+}
+
+// WithCatalogGroupSystem sets the catalog tree and its article mappings.
+// New catalogs include the tree before the articles. New catalogs and
+// product updates include the mappings after the last article. Price
+// updates include neither. Pass nil for either part to omit it. For product
+// updates, set Mode to "new" or "delete" on each mapping.
+//
+// Supply mappings up front: the writer does not collect CatalogGroupIDs
+// from the article stream.
+func WithCatalogGroupSystem(system *CatalogGroupSystem, mappings []*ArticleToCatalogGroupMap) WriterOption {
+	return func(w *Writer) {
+		w.catalogGroupSystem = system
+		w.catalogGroupMaps = mappings
 	}
 }
 
@@ -165,12 +183,22 @@ func (w *Writer) Do(ctx context.Context, writer CatalogWriter) error {
 			}
 		}
 
-		// CATALOG_GROUP_SYSTEM
+		if !w.catalogGroupSystem.IsBlank() {
+			if err := w.enc.Encode(w.catalogGroupSystem); err != nil {
+				return fmt.Errorf("bmecat/v12: unable to write CATALOG_GROUP_SYSTEM: %w", err)
+			}
+		}
 	}
 
 	// ARTICLE
 	if err := w.writeArticles(ctx, writer); err != nil {
 		return fmt.Errorf("bmecat/v12: unable to write ARTICLE: %w", err)
+	}
+
+	if writer.Transaction() != UpdatePrices && len(w.catalogGroupMaps) > 0 {
+		if err := w.enc.Encode(w.catalogGroupMaps); err != nil {
+			return fmt.Errorf("bmecat/v12: unable to write ARTICLE_TO_CATALOGGROUP_MAP: %w", err)
+		}
 	}
 
 	if err := w.enc.EncodeToken(w.txEndElement(writer)); err != nil {
