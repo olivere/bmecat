@@ -167,6 +167,43 @@ func ExampleWriter() {
 
 // ExampleWriter_writeFunc writes the same catalog with the pull-style WriteFunc:
 // the producer streams products by calling yield, with no channels to manage.
+// groupPrinter prints the catalog group tree and the groups of each product.
+type groupPrinter struct{}
+
+func (groupPrinter) HandleCatalogGroup(g *bmecat.CatalogGroup) error {
+	fmt.Printf("group %s: %s\n", g.ID, g.Name.Value())
+	return nil
+}
+
+func (groupPrinter) HandleProduct(p *bmecat.Product) error {
+	fmt.Printf("product %s: groups %v\n", p.ID, p.CatalogGroupIDs)
+	return nil
+}
+
+// Write a catalog with a tree of catalog groups and a product in one of them.
+func ExampleWithCatalogGroupSystem() {
+	var buf strings.Builder
+	tree := &bmecat.CatalogGroupSystem{Groups: []*bmecat.CatalogGroup{
+		{Type: "root", ID: "1", Name: bmecat.Localized("All")},
+		{Type: "leaf", ID: "2", Name: bmecat.Localized("Tools"), ParentID: new("1")},
+	}}
+	w := bmecat.NewWriter(&buf, bmecat.WithCatalogGroupSystem(tree))
+	err := w.WriteFunc(context.Background(), nil, func(yield func(*bmecat.Product) error) error {
+		return yield(&bmecat.Product{ID: "1000", CatalogGroupIDs: []string{"2"}})
+	})
+	if err != nil {
+		panic(err)
+	}
+
+	if err := bmecat.NewReader(strings.NewReader(buf.String())).Do(context.Background(), groupPrinter{}); err != nil {
+		panic(err)
+	}
+	// Output:
+	// group 1: All
+	// group 2: Tools
+	// product 1000: groups [2]
+}
+
 func ExampleWriter_writeFunc() {
 	header := &bmecat.Header{
 		Catalog:  &bmecat.Catalog{Language: "deu", ID: "CAT1", Version: "1.0", Name: bmecat.Localized("Spring Catalog")},

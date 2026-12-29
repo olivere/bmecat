@@ -69,6 +69,9 @@ func (a *v12Adapter) HandleCatalogGroup(cg *bmecat12.CatalogGroup) error {
 		Description: localizedFromV12(cg.Description),
 		ParentID:    cg.ParentID,
 		Order:       cg.Order,
+		Mimes:       convertV12Mimes(cg.MimeInfo),
+		UDX:         convertV12UDX(cg.UDX),
+		Keywords:    localizedSliceFromV12(cg.Keywords),
 	})
 }
 
@@ -82,6 +85,8 @@ func (a *v12Adapter) HandleClassificationGroup(cg *bmecat12.ClassificationGroup)
 		Name:        localizedFromV12(cg.Name),
 		Description: localizedFromV12(cg.Description),
 		ParentID:    cg.ParentID,
+		Level:       cg.Level,
+		Synonyms:    convertV12Synonyms(cg.Synonyms),
 	})
 }
 
@@ -188,17 +193,7 @@ func convertV12Product(a *bmecat12.Article) *Product {
 		out.PriceDetails = append(out.PriceDetails, npd)
 		out.Prices = append(out.Prices, npd.Prices...)
 	}
-	if mi := a.MimeInfo; mi != nil {
-		for _, m := range mi.Mimes {
-			out.Mimes = append(out.Mimes, &Mime{
-				Type:    m.Type,
-				Source:  localizedFromV12(m.Source),
-				Descr:   localizedFromV12(m.Descr),
-				Purpose: m.Purpose,
-				Order:   m.Order,
-			})
-		}
-	}
+	out.Mimes = convertV12Mimes(a.MimeInfo)
 	return out
 }
 
@@ -293,6 +288,31 @@ func convertV12UDX(udx *bmecat12.UserDefinedExtensions) []*UDXField {
 		if f != nil {
 			out = append(out, &UDXField{Name: f.Name, Value: f.Value})
 		}
+	}
+	return out
+}
+
+func convertV12Mimes(mi *bmecat12.MimeInfo) []*Mime {
+	if mi == nil {
+		return nil
+	}
+	var out []*Mime
+	for _, m := range mi.Mimes {
+		out = append(out, &Mime{
+			Type:    m.Type,
+			Source:  localizedFromV12(m.Source),
+			Descr:   localizedFromV12(m.Descr),
+			Purpose: m.Purpose,
+			Order:   m.Order,
+		})
+	}
+	return out
+}
+
+func convertV12Synonyms(in bmecat12.ClassificationGroupSynonyms) LocalizedStrings {
+	var out LocalizedStrings
+	for _, s := range in {
+		out = append(out, LocalizedString{Value: s.Value})
 	}
 	return out
 }

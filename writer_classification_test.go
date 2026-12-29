@@ -27,7 +27,16 @@ func classificationSystem() *bmecat.ClassificationSystem {
 		Groups: []*bmecat.ClassificationGroup{
 			{Type: "node", ID: "1", Name: bmecat.Localized("Tools"), Description: bmecat.Localized("All tools")},
 			{Type: "leaf", ID: "2", Name: bmecat.Localized("Widgets"), Description: bmecat.Localized("Widget tools"), ParentID: "1"},
+			fullClassificationGroup(),
 		},
+	}
+}
+
+// fullClassificationGroup sets every field of the neutral group.
+func fullClassificationGroup() *bmecat.ClassificationGroup {
+	return &bmecat.ClassificationGroup{
+		Type: "leaf", ID: "3", Name: bmecat.Localized("Drills"), Description: bmecat.Localized("All drills"),
+		ParentID: "1", Level: new(2), Synonyms: bmecat.Localized("Borer", "Driller"),
 	}
 }
 

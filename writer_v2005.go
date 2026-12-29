@@ -28,6 +28,7 @@ type v2005CatalogWriter struct {
 	prevVersion    int
 	neutral        CatalogWriter
 	classification *ClassificationSystem
+	maps           *mappingLog // nil when the document carries no mappings
 }
 
 func (c *v2005CatalogWriter) Transaction() bmecat2005.Transaction { return c.tx }
@@ -102,6 +103,7 @@ func (c *v2005CatalogWriter) Products(ctx context.Context) (<-chan *bmecat2005.P
 				if p == nil {
 					continue
 				}
+				c.maps.add(p)
 				select {
 				case out <- neutralProductToV2005(p):
 				case <-ctx.Done():
@@ -149,6 +151,45 @@ func neutralClassificationSystemToV2005(cs *ClassificationSystem) *bmecat2005.Cl
 			Name:        localizedToV2005(g.Name),
 			Description: localizedToV2005(g.Description),
 			ParentID:    g.ParentID,
+			Level:       g.Level,
+			Synonyms:    neutralSynonymsToV2005(g.Synonyms),
+		})
+	}
+	return out
+}
+
+func neutralSynonymsToV2005(in LocalizedStrings) bmecat2005.ClassificationGroupSynonyms {
+	if len(in) == 0 {
+		return nil
+	}
+	return bmecat2005.ClassificationGroupSynonyms{{Value: localizedToV2005(in)}}
+}
+
+// neutralCatalogGroupSystemToV2005 converts the neutral catalog group system to
+// the bmecat2005 type. It returns nil for a nil or blank system.
+func neutralCatalogGroupSystemToV2005(cs *CatalogGroupSystem) *bmecat2005.CatalogGroupSystem {
+	if cs.IsBlank() {
+		return nil
+	}
+	out := &bmecat2005.CatalogGroupSystem{
+		ID:          cs.ID,
+		Name:        localizedToV2005(cs.Name),
+		Description: localizedToV2005(cs.Description),
+	}
+	for _, g := range cs.Groups {
+		if g == nil {
+			continue
+		}
+		out.Groups = append(out.Groups, &bmecat2005.CatalogGroup{
+			Type:        g.Type,
+			ID:          g.ID,
+			Name:        localizedToV2005(g.Name),
+			Description: localizedToV2005(g.Description),
+			ParentID:    g.ParentID,
+			Order:       g.Order,
+			MimeInfo:    neutralMimesToV2005(g.Mimes),
+			UDX:         neutralUDXToV2005(g.UDX),
+			Keywords:    localizedToV2005(g.Keywords),
 		})
 	}
 	return out

@@ -210,11 +210,12 @@ type Product struct {
 	UDX []*UDXField
 
 	// CatalogGroupIDs lists the catalog group IDs this product is mapped to.
-	// The Reader sets it; the Writer does not emit it yet.
+	// The Writer emits the mappings behind the last product, for a new catalog
+	// only together with a tree (see WithCatalogGroupSystem).
 	CatalogGroupIDs []string
 	// RemovedCatalogGroupIDs lists the catalog group IDs an UpdateProducts
 	// transaction removes this product from: its mappings with mode="delete".
-	// The Reader sets it; the Writer does not emit it yet.
+	// The Writer ignores it for other transactions.
 	RemovedCatalogGroupIDs []string
 }
 
@@ -328,11 +329,44 @@ type CatalogGroup struct {
 	// ParentID is PARENT_ID: nil or "0" for a root group.
 	ParentID *string
 	Order    int
+	// Mimes are the MIME_INFO entries, such as the image of the group.
+	Mimes []*Mime
+	// UDX carries USER_DEFINED_EXTENSIONS, see Product.UDX.
+	UDX []*UDXField
+	// Keywords are the KEYWORD values, localized in 2005 (see Product.Keywords).
+	Keywords LocalizedStrings
 }
 
 func (cg *CatalogGroup) IsRoot() bool { return cg.Type == "root" }
 func (cg *CatalogGroup) IsNode() bool { return cg.Type == "node" }
 func (cg *CatalogGroup) IsLeaf() bool { return cg.Type == "leaf" }
+
+// CatalogGroupSystem is the version-neutral view of CATALOG_GROUP_SYSTEM: the
+// navigation tree of a catalog. The write path takes it as configuration via
+// WithCatalogGroupSystem. The Reader reports its groups to a
+// CatalogGroupHandler, but not ID, Name and Description.
+type CatalogGroupSystem struct {
+	// ID is GROUP_SYSTEM_ID.
+	ID string
+	// Name is GROUP_SYSTEM_NAME and Description is GROUP_SYSTEM_DESCRIPTION,
+	// both localized in 2005.
+	Name        LocalizedStrings
+	Description LocalizedStrings
+	Groups      []*CatalogGroup
+}
+
+// IsBlank reports whether the system carries no groups. The writer omits a
+// blank system.
+func (cs *CatalogGroupSystem) IsBlank() bool {
+	if cs != nil {
+		for _, g := range cs.Groups {
+			if g != nil {
+				return false
+			}
+		}
+	}
+	return true
+}
 
 // ClassificationGroup is the version-neutral view of a CLASSIFICATION_GROUP
 // element.
@@ -344,6 +378,11 @@ type ClassificationGroup struct {
 	Name        LocalizedStrings
 	Description LocalizedStrings
 	ParentID    string
+	// Level is the level attribute, the depth of the group in the hierarchy. It
+	// is nil when the source document omits it.
+	Level *int
+	// Synonyms are the SYNONYM values, localized in 2005 (see Product.Keywords).
+	Synonyms LocalizedStrings
 }
 
 func (cg *ClassificationGroup) IsNode() bool { return cg.Type == "node" }
@@ -356,10 +395,7 @@ func (cg *ClassificationGroup) IsLeaf() bool { return cg.Type == "leaf" }
 // WithClassificationSystem rather than over a channel; Writer emits it before
 // the product stream in a T_NEW_CATALOG document.
 //
-// It carries the fields BMEcat 1.2 and 2005 share. Group-level details the
-// neutral ClassificationGroup does not model (the level attribute, synonyms)
-// are not emitted; callers that need them should use the bmecat12 / bmecat2005
-// packages directly.
+// It carries the fields BMEcat 1.2 and 2005 share.
 type ClassificationSystem struct {
 	// Name is CLASSIFICATION_SYSTEM_NAME, the system identifier (e.g.
 	// "ECLASS-5.1"). It is not localized.
